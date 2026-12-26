@@ -8,6 +8,8 @@ import {
   formatGoldGrams,
   formatGoldInput,
   formatMoney,
+  goldHoldingsValueCents,
+  goldOunceCnyToGram,
   getBudgetStatus,
   getMonthSummary,
   getOverallTotals,
@@ -90,6 +92,16 @@ test('黄金存量：解析、格式化与保存', () => {
   assert.ok(state.gold.updatedAt);
   assert.throws(() => setGoldHoldings(state, -1));
   assert.throws(() => setGoldHoldings(state, 1.5));
+});
+
+test('实时金价换算与黄金参考市值', () => {
+  const perGram = goldOunceCnyToGram(3110.34768);
+  assert.ok(Math.abs(perGram - 100) < 1e-9);
+  assert.equal(goldHoldingsValueCents(25000, 782.12), 1955300);
+  assert.equal(goldHoldingsValueCents(0, 782.12), 0);
+  assert.equal(goldOunceCnyToGram(0), null);
+  assert.equal(goldOunceCnyToGram('abc'), null);
+  assert.equal(goldHoldingsValueCents(25000, 0), 0);
 });
 
 test('旧数据没有黄金字段时会自动补上，修改数据也不会影响收支', () => {

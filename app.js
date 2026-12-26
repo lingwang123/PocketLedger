@@ -9,6 +9,8 @@ import {
   formatGoldInput,
   formatMoney,
   getBudgetStatus,
+  goldHoldingsValueCents,
+  goldOunceCnyToGram,
   getCategory,
   getCategoryLabel,
   getMonthSummary,
@@ -69,6 +71,10 @@ const els = {
   goldTotal: $('#goldTotal'),
   goldInput: $('#goldInput'),
   goldSaveBtn: $('#goldSaveBtn'),
+  goldPrice: $('#goldPrice'),
+  goldValue: $('#goldValue'),
+  goldPriceMeta: $('#goldPriceMeta'),
+  goldPriceRefresh: $('#goldPriceRefresh'),
   navBtns: $$('.nav-btn'),
   pages: $$('.page'),
   toast: $('#toast'),
@@ -111,6 +117,14 @@ const ui = {
 
 const params = new URLSearchParams(location.search);
 const demoMode = params.get('demo') === '1';
+
+const GOLD_PRICE_API_URL = 'https://api.gold-api.com/price/XAU/CNY';
+const GOLD_PRICE_CACHE_KEY = 'pocket-ledger:gold-price:v1';
+const GOLD_PRICE_REFRESH_MS = 60_000;
+const GOLD_PRICE_TIMEOUT_MS = 10_000;
+let goldPriceQuote = readCachedGoldPrice();
+let goldPriceLoading = false;
+let goldPriceError = '';
 
 /** 演示数据：只用于预览界面（?demo=1），不会写入本机账本。 */
 function makeDemoState() {
@@ -346,11 +360,125 @@ function renderAssets() {
   }
 }
 
+function readCachedGoldPrice() {
+  try {
+    const raw = localStorage.getItem(GOLD_PRICE_CACHE_KEY);
+    if (!raw) return null;
+    const data = JSON.parse(raw);
+    const price = Number(data?.cnyPerGram);
+    const fetchedAt = Number(data?.fetchedAt);
+    if (!Number.isFinite(price) || price <= 0 || !Number.isFinite(fetchedAt)) return null;
+    return {
+      cnyPerGram: price,
+      perOunceCny: Number(data?.perOunceCny) || null,
+      updatedAt: typeof data?.updatedAt === 'string' ? data.updatedAt : null,
+      fetchedAt,
+    };
+  } catch (error) {
+    return null;
+  }
+}
+
+function writeCachedGoldPrice(quote) {
+  try {
+    localStorage.setItem(GOLD_PRICE_CACHE_KEY, JSON.stringify(quote));
+  } catch (error) {
+    // 金价缓存失败不影响使用，下次联网时会重新获取。
+  }
+}
+
+function formatGoldPriceTime(iso) {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '--';
+  const now = new Date();
+  const time = date.toLocaleTimeString('zh-CN', {
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false,
+  });
+  const sameDay = date.getFullYear() === now.getFullYear()
+    && date.getMonth() === now.getMonth()
+    && date.getDate() === now.getDate();
+  return sameDay ? time : `${date.getMonth() + 1}月${date.getDate()}日 ${time}`;
+}
+
+function renderGoldPrice() {
+  if (goldPriceQuote) {
+    const priceCents = Math.round(goldPriceQuote.cnyPerGram * 100);
+    els.goldPrice.textContent = formatMoney(priceCents);
+    els.goldValue.textContent = formatMoney(
+      goldHoldingsValueCents(state.gold.milligrams, priceCents / 100),
+    );
+  } else {
+    els.goldPrice.textContent = '--';
+    els.goldValue.textContent = '--';
+  }
+
+  const quoteTime = goldPriceQuote ? formatGoldPriceTime(goldPriceQuote.updatedAt) : '--';
+  if (goldPriceLoading) {
+    els.goldPriceMeta.textContent = goldPriceQuote
+      ? `正在刷新金价…（上次 ${quoteTime}）`
+      : '正在获取金价…';
+  } else if (goldPriceQuote) {
+    els.goldPriceMeta.textContent = goldPriceError
+      ? `暂时无法更新，显示上次价格（${quoteTime}）`
+      : `更新于 ${quoteTime}`;
+  } else {
+    els.goldPriceMeta.textContent = goldPriceError
+      ? '暂时无法获取金价，请联网后点刷新'
+      : '打开黄金页后自动获取金价';
+  }
+
+  els.goldPriceRefresh.classList.toggle('is-loading', goldPriceLoading);
+  els.goldPriceRefresh.disabled = goldPriceLoading;
+  els.goldPriceMeta.classList.toggle('is-error', Boolean(goldPriceError) && !goldPriceLoading);
+}
+
+async function refreshGoldPrice({ force = false } = {}) {
+  if (goldPriceLoading) return;
+  if (!force && goldPriceQuote && Date.now() - goldPriceQuote.fetchedAt < GOLD_PRICE_REFRESH_MS) {
+    return;
+  }
+
+  goldPriceLoading = true;
+  goldPriceError = '';
+  renderGoldPrice();
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), GOLD_PRICE_TIMEOUT_MS);
+  try {
+    const response = await fetch(GOLD_PRICE_API_URL, {
+      cache: 'no-store',
+      signal: controller.signal,
+    });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const data = await response.json();
+    const pricePerOunceCny = Number(data?.price);
+    const cnyPerGram = goldOunceCnyToGram(pricePerOunceCny);
+    if (!cnyPerGram) throw new Error('金价数据不正确');
+    goldPriceQuote = {
+      cnyPerGram,
+      perOunceCny: pricePerOunceCny,
+      updatedAt: typeof data.updatedAt === 'string' ? data.updatedAt : new Date().toISOString(),
+      fetchedAt: Date.now(),
+    };
+    writeCachedGoldPrice(goldPriceQuote);
+  } catch (error) {
+    goldPriceError = error?.name === 'AbortError' ? '金价获取超时' : '金价获取失败';
+    console.warn('获取金价失败：', error);
+  } finally {
+    clearTimeout(timeout);
+    goldPriceLoading = false;
+    renderGoldPrice();
+  }
+}
+
 function renderGold() {
   els.goldTotal.textContent = formatGoldGrams(state.gold.milligrams, { unit: true });
   if (document.activeElement !== els.goldInput) {
     els.goldInput.value = state.gold.milligrams ? formatGoldInput(state.gold.milligrams) : '';
   }
+  renderGoldPrice();
 }
 
 function renderAll() {
@@ -375,7 +503,10 @@ function setPage(page) {
   }
   if (page === 'budget') renderBudget();
   if (page === 'assets') renderAssets();
-  if (page === 'gold') renderGold();
+  if (page === 'gold') {
+    renderGold();
+    refreshGoldPrice();
+  }
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 
@@ -875,6 +1006,7 @@ function bindEvents() {
   els.budgetSaveBtn.addEventListener('click', handleSaveBudget);
   els.assetSaveBtn.addEventListener('click', handleSaveAssets);
   els.goldSaveBtn.addEventListener('click', handleSaveGold);
+  els.goldPriceRefresh.addEventListener('click', () => refreshGoldPrice({ force: true }));
   els.specialToggle.addEventListener('click', () => {
     if (ui.type !== 'expense') return;
     ui.special = !ui.special;
@@ -987,6 +1119,13 @@ function init() {
   renderAll();
   bindEvents();
   registerServiceWorker();
+
+  setInterval(() => {
+    if (ui.page === 'gold' && !document.hidden) refreshGoldPrice();
+  }, GOLD_PRICE_REFRESH_MS);
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && ui.page === 'gold') refreshGoldPrice();
+  });
 }
 
 init();

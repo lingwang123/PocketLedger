@@ -641,6 +641,56 @@ svg { fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round
 }
 .gold-hint { font-size: 12px; line-height: 1.5; opacity: .76; }
 
+.gold-price-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.gold-price-label { color: var(--text-2); font-size: 13px; font-weight: 650; }
+.gold-price-sub { margin-top: 2px; color: var(--text-3); font-size: 11px; }
+.price-refresh {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+  padding: 5px 9px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text-2);
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+}
+.price-refresh svg { width: 14px; height: 14px; }
+.price-refresh:active { transform: scale(.97); }
+.price-refresh:disabled { opacity: .55; }
+.price-refresh.is-loading svg { animation: price-spin .9s linear infinite; }
+@keyframes price-spin { to { transform: rotate(360deg); } }
+.gold-price-value {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  margin: 10px 0 8px;
+  color: var(--special);
+  font-size: 32px;
+  font-weight: 800;
+  letter-spacing: -.02em;
+  line-height: 1.15;
+  font-variant-numeric: tabular-nums;
+}
+.gold-price-value small { color: var(--text-2); font-size: 14px; font-weight: 600; letter-spacing: normal; }
+.gold-price-side {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+  color: var(--text-2);
+  font-size: 12.5px;
+}
+.gold-price-side strong { color: var(--text); font-size: 15px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.gold-price-meta { margin-top: 8px; color: var(--text-3); font-size: 11px; line-height: 1.5; }
+.gold-price-meta.is-error { color: var(--danger); }
+
 .stats-card { padding: 6px 18px; }
 .stat-row { display: flex; align-items: center; justify-content: space-between; padding: 13px 0; border-bottom: 1px solid var(--border); font-size: 14px; }
 .stat-row:last-child { border-bottom: none; }
@@ -814,7 +864,7 @@ textarea:focus { border-color: var(--primary); box-shadow: 0 0 0 3px var(--prima
 :focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
 
 @media (max-width: 360px) {
-  .hero-amount, .budget-remaining, .asset-total, .gold-total { font-size: 31px; }
+  .hero-amount, .budget-remaining, .asset-total, .gold-total, .gold-price-value { font-size: 31px; }
   .amount-input { font-size: 36px; }
   .meta-row { flex-direction: column; }
   .meta-note { flex: 1; }

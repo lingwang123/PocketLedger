@@ -5,6 +5,7 @@ export const STORAGE_KEY = 'pocket-ledger:v1';
 export const DATA_VERSION = 2;
 export const MAX_AMOUNT_CENTS = 999_999_999_999; // 约 99.99 亿元
 export const MAX_GOLD_MILLIGRAMS = 1_000_000_000; // 1,000,000 克
+export const GOLD_GRAMS_PER_TROY_OUNCE = 31.1034768;
 
 export const CATEGORIES = {
   expense: [
@@ -147,6 +148,21 @@ export function formatGoldGrams(milligrams, options = {}) {
 export function formatGoldInput(milligrams) {
   if (milligrams == null || !Number.isFinite(milligrams)) return '';
   return formatGoldGrams(milligrams);
+}
+
+/** 国际金价（人民币/金衡盎司）换算为人民币/克。 */
+export function goldOunceCnyToGram(pricePerOunceCny) {
+  const price = Number(pricePerOunceCny);
+  if (!Number.isFinite(price) || price <= 0) return null;
+  return price / GOLD_GRAMS_PER_TROY_OUNCE;
+}
+
+/** 黄金参考市值：克数 × 人民币/克，返回分。 */
+export function goldHoldingsValueCents(milligrams, cnyPerGram) {
+  if (!Number.isInteger(milligrams) || milligrams < 0) return 0;
+  const price = Number(cnyPerGram);
+  if (!Number.isFinite(price) || price <= 0) return 0;
+  return Math.round((milligrams / 1000) * price * 100);
 }
 
 export function setGoldHoldings(state, milligrams, now = new Date()) {

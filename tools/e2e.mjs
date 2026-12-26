@@ -121,6 +121,22 @@ await send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints
 await send('Emulation.setEmulatedMedia', {
   features: [{ name: 'prefers-color-scheme', value: 'light' }],
 });
+await send('Page.addScriptToEvaluateOnNewDocument', {
+  source: `(() => {
+    const originalFetch = window.fetch.bind(window);
+    window.fetch = (input, init) => {
+      const url = typeof input === 'string' ? input : input?.url || '';
+      if (url.includes('api.gold-api.com/price/XAU/CNY')) {
+        return Promise.resolve(new Response(JSON.stringify({
+          currency: 'CNY',
+          price: 3110.34768,
+          updatedAt: '2026-12-26T05:00:00Z',
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } }));
+      }
+      return originalFetch(input, init);
+    };
+  })();`,
+});
 
 let loaded = waitForLoad();
 await send('Page.navigate', { url: base });
@@ -146,9 +162,15 @@ console.log('✓ 设置总资产');
 
 // 1.5) 设置黄金存量 12.5 克，且不影响总资产
 await click('.nav-btn[data-target="gold"]');
+await sleep(300);
+assert.equal(await text('#goldPrice'), '¥100.00');
+assert.equal(await text('#goldValue'), '¥0.00');
+assert.equal(await evaluate(`document.querySelector('#goldPriceMeta').textContent.includes('更新于')`), true);
 await setValue('#goldInput', '12.5');
 await click('#goldSaveBtn');
 assert.equal(await text('#goldTotal'), '12.5 克');
+assert.equal(await text('#goldValue'), '¥1,250.00');
+console.log('✓ 实时金价与参考市值');
 {
   const goldLedger = await readLedger();
   assert.equal(goldLedger.gold.milligrams, 12500);
