@@ -52,6 +52,8 @@ const els = {
   textBtn: $('#textBtn'),
   transactionList: $('#transactionList'),
   recentCount: $('#recentCount'),
+  historyCount: $('#historyCount'),
+  historyList: $('#historyList'),
   budgetMonthLabel: $('#budgetMonthLabel'),
   budgetHero: $('#budgetHero'),
   budgetRemainingLabel: $('#budgetRemainingLabel'),
@@ -113,6 +115,7 @@ const ui = {
   category: 'food',
   special: false,
   budgetMonth: currentMonthKey(),
+  historyOpenMonth: null,
 };
 
 const params = new URLSearchParams(location.search);
@@ -151,6 +154,19 @@ function makeDemoState() {
   add('expense', 45, 'entertainment', '电影', 2);
   add('expense', 120, 'home', '日用品', 4);
   add('expense', 300, 'medical', '体检', 5, true);
+
+  const lastMonth = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+  const lastMonthDate = (day) => toDateKey(new Date(lastMonth.getFullYear(), lastMonth.getMonth(), day));
+  state = addTransaction(state, {
+    type: 'income', amountCents: 800000, category: 'salary', date: lastMonthDate(10), note: '上月工资',
+  });
+  state = addTransaction(state, {
+    type: 'expense', amountCents: 220000, category: 'home', date: lastMonthDate(12), note: '上月房租',
+  });
+  state = addTransaction(state, {
+    type: 'expense', amountCents: 38000, category: 'food', date: lastMonthDate(18), note: '上月聚餐',
+  });
+
   state = setBudget(state, currentMonthKey(), 300000);
   state = setTotalAssets(state, 1280050);
   state = setGoldHoldings(state, 25000);
@@ -248,68 +264,162 @@ function renderRecord() {
   els.topMonth.textContent = monthLabel(month);
 }
 
-function renderRecent() {
-  const transactions = sortTransactionsForDisplay(state.transactions);
-  els.recentCount.textContent = transactions.length ? `共 ${transactions.length} 笔` : '';
+function createTransactionItem(transaction) {
+  const category = getCategory(transaction.type, transaction.category);
+  const item = document.createElement('div');
+  item.className = 'tx-item';
+  item.dataset.id = transaction.id;
 
+  const icon = document.createElement('div');
+  icon.className = `tx-icon ${transaction.type}`;
+  icon.textContent = category?.emoji || '🧾';
+
+  const main = document.createElement('div');
+  main.className = 'tx-main';
+  const title = document.createElement('div');
+  title.className = 'tx-title';
+  const note = document.createElement('div');
+  note.className = 'tx-note';
+  note.textContent = transaction.note || category?.label || '未命名';
+  title.append(note);
+  if (transaction.type === 'expense' && transaction.special) {
+    const tag = document.createElement('span');
+    tag.className = 'tx-tag';
+    tag.textContent = '特别';
+    title.append(tag);
+  }
+  const sub = document.createElement('div');
+  sub.className = 'tx-sub';
+  sub.textContent = `${formatShortDate(transaction.date)} · ${category?.label || '其他'}`;
+  main.append(title, sub);
+
+  const amount = document.createElement('div');
+  amount.className = `tx-amount ${transaction.type}`;
+  amount.textContent = transaction.type === 'income'
+    ? formatMoney(transaction.amountCents, { showPlus: true })
+    : formatMoney(-transaction.amountCents);
+
+  const remove = document.createElement('button');
+  remove.type = 'button';
+  remove.className = 'tx-delete';
+  remove.dataset.deleteId = transaction.id;
+  remove.setAttribute('aria-label', '删除这笔记录');
+  remove.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V5h6v2M7 7l1 12h8l1-12M10 11v5M14 11v5"/></svg>';
+
+  item.append(icon, main, amount, remove);
+  return item;
+}
+
+function renderTransactionList(container, transactions, emptyText = '还没有记录，在上方记下第一笔吧') {
   if (transactions.length === 0) {
     const empty = document.createElement('div');
     empty.className = 'empty';
     const emoji = document.createElement('span');
     emoji.className = 'empty-emoji';
     emoji.textContent = '🧾';
-    empty.append(emoji, document.createTextNode('还没有记录，在上方记下第一笔吧'));
-    els.transactionList.replaceChildren(empty);
+    empty.append(emoji, document.createTextNode(emptyText));
+    container.replaceChildren(empty);
     return;
   }
 
   const fragment = document.createDocumentFragment();
   for (const transaction of transactions) {
-    const category = getCategory(transaction.type, transaction.category);
-    const item = document.createElement('div');
-    item.className = 'tx-item';
-    item.dataset.id = transaction.id;
+    fragment.append(createTransactionItem(transaction));
+  }
+  container.replaceChildren(fragment);
+}
 
-    const icon = document.createElement('div');
-    icon.className = `tx-icon ${transaction.type}`;
-    icon.textContent = category?.emoji || '🧾';
+function renderRecent() {
+  const transactions = sortTransactionsForDisplay(state.transactions);
+  els.recentCount.textContent = transactions.length ? `共 ${transactions.length} 笔` : '';
+  renderTransactionList(els.transactionList, transactions);
+}
+
+function renderHistory() {
+  const sorted = sortTransactionsForDisplay(state.transactions);
+  const months = [...new Set(sorted.map((tx) => tx.date.slice(0, 7)))]
+    .sort((a, b) => (a < b ? 1 : a > b ? -1 : 0));
+  els.historyCount.textContent = `${months.length} 个月`;
+
+  if (months.length === 0) {
+    ui.historyOpenMonth = null;
+    const empty = document.createElement('div');
+    empty.className = 'empty history-empty';
+    const emoji = document.createElement('span');
+    emoji.className = 'empty-emoji';
+    emoji.textContent = '📅';
+    empty.append(emoji, document.createTextNode('还没有历史记录，先记一笔吧'));
+    els.historyList.replaceChildren(empty);
+    return;
+  }
+
+  if (ui.historyOpenMonth && !months.includes(ui.historyOpenMonth)) {
+    ui.historyOpenMonth = null;
+  }
+
+  const fragment = document.createDocumentFragment();
+  for (const month of months) {
+    const summary = getMonthSummary(state, month);
+    const monthTransactions = sorted.filter((tx) => tx.date.slice(0, 7) === month);
+    const isOpen = month === ui.historyOpenMonth;
+    const card = document.createElement('div');
+    card.className = `card history-month${isOpen ? ' is-open' : ''}`;
+
+    const head = document.createElement('button');
+    head.type = 'button';
+    head.className = 'history-month-head';
+    head.dataset.historyMonth = month;
+    head.setAttribute('aria-expanded', String(isOpen));
 
     const main = document.createElement('div');
-    main.className = 'tx-main';
-    const title = document.createElement('div');
-    title.className = 'tx-title';
-    const note = document.createElement('div');
-    note.className = 'tx-note';
-    note.textContent = transaction.note || category?.label || '未命名';
-    title.append(note);
-    if (transaction.type === 'expense' && transaction.special) {
-      const tag = document.createElement('span');
-      tag.className = 'tx-tag';
-      tag.textContent = '特别';
-      title.append(tag);
-    }
-    const sub = document.createElement('div');
-    sub.className = 'tx-sub';
-    sub.textContent = `${formatShortDate(transaction.date)} · ${category?.label || '其他'}`;
-    main.append(title, sub);
+    main.className = 'history-month-main';
+    const name = document.createElement('div');
+    name.className = 'history-month-name';
+    name.textContent = monthLabel(month);
+    const totals = document.createElement('div');
+    totals.className = 'history-month-totals';
+    const income = document.createElement('span');
+    income.append(document.createTextNode('收入 '));
+    const incomeStrong = document.createElement('strong');
+    incomeStrong.className = 'history-income';
+    incomeStrong.textContent = formatMoney(summary.incomeCents);
+    income.append(incomeStrong);
+    const expense = document.createElement('span');
+    expense.append(document.createTextNode('支出 '));
+    const expenseStrong = document.createElement('strong');
+    expenseStrong.className = 'history-expense';
+    expenseStrong.textContent = formatMoney(summary.expenseCents);
+    expense.append(expenseStrong);
+    totals.append(income, expense);
+    main.append(name, totals);
 
-    const amount = document.createElement('div');
-    amount.className = `tx-amount ${transaction.type}`;
-    amount.textContent = transaction.type === 'income'
-      ? formatMoney(transaction.amountCents, { showPlus: true })
-      : formatMoney(-transaction.amountCents);
+    const chevron = document.createElement('span');
+    chevron.className = 'history-chevron';
+    chevron.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>';
+    head.append(main, chevron);
 
-    const remove = document.createElement('button');
-    remove.type = 'button';
-    remove.className = 'tx-delete';
-    remove.dataset.deleteId = transaction.id;
-    remove.setAttribute('aria-label', '删除这笔记录');
-    remove.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V5h6v2M7 7l1 12h8l1-12M10 11v5M14 11v5"/></svg>';
+    const body = document.createElement('div');
+    body.className = 'history-month-body';
+    body.hidden = !isOpen;
+    const summaryRow = document.createElement('div');
+    summaryRow.className = 'history-month-summary';
+    const net = document.createElement('span');
+    net.append(document.createTextNode('结余 '));
+    const netStrong = document.createElement('strong');
+    netStrong.textContent = formatMoney(summary.netCents);
+    net.append(netStrong);
+    const count = document.createElement('span');
+    count.textContent = `共 ${summary.count} 笔`;
+    summaryRow.append(net, count);
+    const list = document.createElement('div');
+    list.className = 'tx-list';
+    renderTransactionList(list, monthTransactions, '这个月没有记录');
+    body.append(summaryRow, list);
 
-    item.append(icon, main, amount, remove);
-    fragment.append(item);
+    card.append(head, body);
+    fragment.append(card);
   }
-  els.transactionList.replaceChildren(fragment);
+  els.historyList.replaceChildren(fragment);
 }
 
 function renderBudget() {
@@ -499,6 +609,7 @@ function renderGold() {
 function renderAll() {
   renderRecord();
   renderRecent();
+  renderHistory();
   renderBudget();
   renderAssets();
   renderGold();
@@ -516,6 +627,7 @@ function setPage(page) {
     if (active) button.setAttribute('aria-current', 'page');
     else button.removeAttribute('aria-current');
   }
+  if (page === 'history') renderHistory();
   if (page === 'budget') renderBudget();
   if (page === 'assets') renderAssets();
   if (page === 'gold') {
@@ -629,6 +741,12 @@ function askConfirm({ title, text, okLabel = '确定', onConfirm }) {
 
 function closeDialog(dialog) {
   if (dialog?.open) dialog.close();
+}
+
+function handleTransactionListClick(event) {
+  const button = event.target.closest('button[data-delete-id]');
+  if (!button) return;
+  handleDeleteTransaction(button.dataset.deleteId);
 }
 
 function handleDeleteTransaction(id) {
@@ -1044,10 +1162,16 @@ function bindEvents() {
     if (event.key === 'Enter') handleSaveGold();
   });
 
-  els.transactionList.addEventListener('click', (event) => {
-    const button = event.target.closest('button[data-delete-id]');
-    if (!button) return;
-    handleDeleteTransaction(button.dataset.deleteId);
+  els.transactionList.addEventListener('click', handleTransactionListClick);
+  els.historyList.addEventListener('click', (event) => {
+    const monthButton = event.target.closest('button[data-history-month]');
+    if (monthButton) {
+      const month = monthButton.dataset.historyMonth;
+      ui.historyOpenMonth = ui.historyOpenMonth === month ? null : month;
+      renderHistory();
+      return;
+    }
+    handleTransactionListClick(event);
   });
 
   els.confirmCancel.addEventListener('click', () => {

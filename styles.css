@@ -533,6 +533,67 @@ svg { fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round
 }
 .empty .empty-emoji { display: block; margin-bottom: 6px; font-size: 30px; }
 
+/* ===== 收支历史 ===== */
+.history-list { display: grid; gap: 10px; margin-top: 14px; }
+.history-list .history-month { margin-top: 0; }
+.history-month {
+  padding: 0;
+  overflow: hidden;
+  background: var(--glass-strong);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+.history-month-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  padding: 14px 16px;
+  border: none;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+}
+.history-month-head:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
+.history-month-main { min-width: 0; }
+.history-month-name { color: var(--text); font-size: 16px; font-weight: 750; letter-spacing: -.01em; }
+.history-month-totals {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px 14px;
+  margin-top: 5px;
+  color: var(--text-2);
+  font-size: 12px;
+}
+.history-month-totals strong { font-weight: 700; font-variant-numeric: tabular-nums; }
+.history-income { color: var(--income); }
+.history-expense { color: var(--expense); }
+.history-chevron {
+  width: 20px;
+  height: 20px;
+  flex: 0 0 auto;
+  color: var(--text-3);
+  transition: transform .16s ease;
+}
+.history-chevron svg { width: 100%; height: 100%; }
+.history-month.is-open .history-chevron { transform: rotate(180deg); }
+.history-month-body { padding: 0 16px 16px; }
+.history-month-summary {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 11px;
+  border-top: 1px solid var(--border);
+  color: var(--text-2);
+  font-size: 12px;
+}
+.history-month-summary strong { font-size: 15px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.history-month-body .tx-list { margin-top: 10px; }
+.history-month-body .tx-item { background: var(--surface-2); }
+.history-empty { margin-top: 14px; }
+
 /* ===== 预算页 ===== */
 .budget-hero {
   border: none;
@@ -704,7 +765,7 @@ svg { fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round
   bottom: calc(10px + var(--safe-bottom));
   z-index: 30;
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(5, 1fr);
   gap: 4px;
   width: min(448px, calc(100vw - 24px));
   padding: 7px;

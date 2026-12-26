@@ -215,7 +215,7 @@ await click('#saveBtn');
 assert.equal(await text('#monthExpense'), '¥125.50');
 assert.equal(await text('#monthBalance'), '-¥125.50');
 assert.equal(await text('#monthIncome'), '¥0.00');
-assert.equal(await evaluate(`document.querySelectorAll('.tx-tag').length`), 1);
+assert.equal(await evaluate(`document.querySelectorAll('#transactionList .tx-tag').length`), 1);
 await click('.nav-btn[data-target="assets"]');
 assert.equal(await text('#assetTotal'), '¥874.50');
 {
@@ -262,7 +262,7 @@ await reloadApp();
 assert.equal(await text('#monthExpense'), '¥125.50');
 assert.equal(await text('#monthIncome'), '¥100.00');
 assert.equal(await text('#monthBalance'), '-¥25.50');
-assert.equal(await evaluate(`document.querySelectorAll('.tx-tag').length`), 1);
+assert.equal(await evaluate(`document.querySelectorAll('#transactionList .tx-tag').length`), 1);
 await click('.nav-btn[data-target="assets"]');
 assert.equal(await text('#assetTotal'), '¥974.50');
 await click('.nav-btn[data-target="budget"]');
@@ -275,7 +275,7 @@ console.log('✓ 刷新后数据持久化（含特别支出和黄金存量）');
 // 6) 删除“午饭”这笔支出，资产应恢复为 1100.00，预算恢复为 3000.00
 await click('.nav-btn[data-target="record"]');
 const opened = await evaluate(`(() => {
-  const rows = [...document.querySelectorAll('.tx-item')];
+  const rows = [...document.querySelectorAll('#transactionList .tx-item')];
   const row = rows.find((item) => item.querySelector('.tx-note')?.textContent === '午饭');
   if (!row) return false;
   row.querySelector('.tx-delete').click();
@@ -285,7 +285,7 @@ assert.equal(opened, true, '找不到“午饭”删除按钮');
 await sleep(200);
 assert.equal(await evaluate(`document.querySelector('#confirmDialog').open`), true, '应弹出确认框');
 await click('#confirmOk');
-assert.equal(await evaluate(`document.querySelectorAll('.tx-item').length`), 2);
+assert.equal(await evaluate(`document.querySelectorAll('#transactionList .tx-item').length`), 2);
 await click('.nav-btn[data-target="assets"]');
 assert.equal(await text('#assetTotal'), '¥1,000.00');
 await click('.nav-btn[data-target="budget"]');
@@ -298,6 +298,63 @@ assert.equal(ledger.transactions.some((tx) => tx.type === 'income'), true);
 assert.equal(ledger.transactions.some((tx) => tx.special === true), true);
 assert.equal(ledger.assets.totalCents, 100000);
 console.log('✓ 删除普通支出并恢复资产/预算，特别支出仍保留');
+
+// 7) 历史页面：月份汇总、展开明细、切换月份（注入一笔上月记录）
+await evaluate(`(() => {
+  const key = 'pocket-ledger:v1';
+  const ledger = JSON.parse(localStorage.getItem(key));
+  const now = new Date();
+  const prev = new Date(now.getFullYear(), now.getMonth() - 1, 15);
+  const date = prev.getFullYear() + '-' + String(prev.getMonth() + 1).padStart(2, '0') + '-15';
+  ledger.transactions.push({
+    id: 'history-past-1',
+    type: 'expense',
+    amountCents: 5000,
+    category: 'food',
+    date,
+    note: '上月测试',
+    special: false,
+    createdAt: new Date().toISOString(),
+  });
+  ledger.assets.totalCents -= 5000;
+  ledger.updatedAt = new Date().toISOString();
+  localStorage.setItem(key, JSON.stringify(ledger));
+})()`);
+await reloadApp();
+await click('.nav-btn[data-target="history"]');
+assert.equal(await text('#historyCount'), '2 个月');
+assert.equal(await evaluate(`document.querySelectorAll('.history-month').length`), 2);
+assert.equal(await evaluate(`document.querySelectorAll('.history-month.is-open').length`), 0);
+const historyInfo = await evaluate(`(() => {
+  const cards = [...document.querySelectorAll('.history-month')];
+  return cards.map((card) => ({
+    totals: card.querySelector('.history-month-totals')?.textContent || '',
+    open: card.classList.contains('is-open'),
+    hidden: card.querySelector('.history-month-body')?.hidden,
+    items: card.querySelectorAll('.tx-item').length,
+    text: card.textContent,
+  }));
+})()`);
+assert.equal(historyInfo[0].totals.includes('收入 ¥100.00'), true);
+assert.equal(historyInfo[0].totals.includes('支出 ¥100.00'), true);
+assert.equal(historyInfo[0].open, false);
+assert.equal(historyInfo[0].hidden, true);
+assert.equal(historyInfo[0].items, 2);
+assert.equal(historyInfo[1].totals.includes('收入 ¥0.00'), true);
+assert.equal(historyInfo[1].totals.includes('支出 ¥50.00'), true);
+assert.equal(historyInfo[1].open, false);
+assert.equal(historyInfo[1].hidden, true);
+assert.equal(historyInfo[1].text.includes('上月测试'), true);
+await click('.history-month:nth-child(1) .history-month-head');
+assert.equal(await evaluate(`document.querySelectorAll('.history-month.is-open').length`), 1);
+assert.equal(await evaluate(`document.querySelector('.history-month.is-open .history-month-body').hidden`), false);
+await click('.history-month:nth-child(2) .history-month-head');
+assert.equal(await evaluate(`document.querySelectorAll('.history-month.is-open').length`), 1);
+assert.equal(await evaluate(`document.querySelector('.history-month.is-open .history-month-totals').textContent.includes('支出 ¥50.00')`), true);
+assert.equal(await evaluate(`document.querySelector('.history-month.is-open .history-month-body').hidden`), false);
+await click('.history-month:nth-child(2) .history-month-head');
+assert.equal(await evaluate(`document.querySelectorAll('.history-month.is-open').length`), 0);
+console.log('✓ 历史页面按月汇总、展开明细并切换月份');
 
 assert.deepEqual(pageErrors, [], `页面出现脚本错误: ${pageErrors.join('; ')}`);
 console.log('\nE2E 全部通过');

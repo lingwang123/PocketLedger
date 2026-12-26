@@ -1,6 +1,6 @@
 // 小账本 Service Worker：缓存应用外壳，支持离线打开。
 // 以后修改了 app.js / styles.css 等资源时，请把 CACHE_NAME 的版本号加一。
-const CACHE_NAME = 'pocket-ledger-v6';
+const CACHE_NAME = 'pocket-ledger-v7';
 const BASE = self.location.href.replace(/\/[^/]*$/, '/');
 const INDEX_URL = new URL('index.html', BASE).href;
 const APP_SHELL = [
