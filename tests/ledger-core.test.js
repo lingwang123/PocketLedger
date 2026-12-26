@@ -5,6 +5,8 @@ import {
   createInitialState,
   currentMonthKey,
   formatAmountInput,
+  formatGoldGrams,
+  formatGoldInput,
   formatMoney,
   getBudgetStatus,
   getMonthSummary,
@@ -16,9 +18,11 @@ import {
   normalizeState,
   parseAmountToCents,
   parseBillText,
+  parseGoldGramsToMilligrams,
   parseSignedAmountToCents,
   removeTransaction,
   setBudget,
+  setGoldHoldings,
   setTotalAssets,
   sortTransactionsForDisplay,
   toDateKey,
@@ -58,6 +62,56 @@ test('金额格式化', () => {
   assert.equal(formatAmountInput(123456), '1234.56');
   assert.equal(formatAmountInput(-500), '-5.00');
   assert.equal(formatAmountInput(null), '');
+});
+
+test('黄金存量：解析、格式化与保存', () => {
+  assert.equal(parseGoldGramsToMilligrams('12.5'), 12500);
+  assert.equal(parseGoldGramsToMilligrams('12.345'), 12345);
+  assert.equal(parseGoldGramsToMilligrams('1,234.5'), 1234500);
+  assert.equal(parseGoldGramsToMilligrams('10克'), 10000);
+  assert.equal(parseGoldGramsToMilligrams('0'), 0);
+  assert.equal(parseGoldGramsToMilligrams('１２.５'), 12500);
+  for (const bad of ['', '-1', '1.2345', 'abc', '1,23', null, '9999999999']) {
+    assert.equal(parseGoldGramsToMilligrams(bad), null, `应该拒绝: ${bad}`);
+  }
+
+  assert.equal(formatGoldGrams(12500), '12.5');
+  assert.equal(formatGoldGrams(12345), '12.345');
+  assert.equal(formatGoldGrams(1000000), '1,000');
+  assert.equal(formatGoldGrams(0), '0');
+  assert.equal(formatGoldGrams(12500, { unit: true }), '12.5 克');
+  assert.equal(formatGoldGrams(null), '--');
+  assert.equal(formatGoldInput(12500), '12.5');
+
+  let state = createInitialState();
+  assert.equal(state.gold.milligrams, 0);
+  state = setGoldHoldings(state, 25000);
+  assert.equal(state.gold.milligrams, 25000);
+  assert.ok(state.gold.updatedAt);
+  assert.throws(() => setGoldHoldings(state, -1));
+  assert.throws(() => setGoldHoldings(state, 1.5));
+});
+
+test('旧数据没有黄金字段时会自动补上，修改数据也不会影响收支', () => {
+  const oldState = normalizeState({
+    transactions: [{ type: 'expense', amountCents: 2550, category: 'food', date: '2026-12-26', id: 'old-1' }],
+    assets: { totalCents: 10000 },
+    budgets: { '2026-12': 300000 },
+  });
+  assert.equal(oldState.gold.milligrams, 0);
+  assert.equal(oldState.gold.updatedAt, null);
+  assert.equal(oldState.transactions.length, 1);
+  assert.equal(oldState.assets.totalCents, 10000);
+
+  const withGold = normalizeState({
+    transactions: [],
+    gold: { milligrams: 25000, updatedAt: '2026-12-26T00:00:00.000Z' },
+  });
+  assert.equal(withGold.gold.milligrams, 25000);
+  assert.equal(withGold.gold.updatedAt, '2026-12-26T00:00:00.000Z');
+
+  const invalidGold = normalizeState({ gold: { milligrams: -5 } });
+  assert.equal(invalidGold.gold.milligrams, 0);
 });
 
 test('日期与月份工具', () => {

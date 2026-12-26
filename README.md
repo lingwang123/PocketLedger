@@ -1,9 +1,12 @@
 # 小账本
 
-一款给自己用的手机端记账 PWA。主界面直接记收支；月度预算、总资产账户通过底部按钮切换。数据只保存在当前设备的浏览器里。
+一款给自己用的手机端记账 PWA。主界面直接记收支；月度预算、总资产账户、黄金账户通过底部按钮切换。数据只保存在当前设备的浏览器里。
+
+**在线地址（GitHub Pages）：** https://lingwang123.github.io/PocketLedger/
 
 - 支出/收入一键切换，金额、分类、日期、备注，回车即可保存
 - 每记一笔收入/支出，资产账户自动增加/减少
+- 黄金账户单独记录黄金存量（克），可随时手动更新
 - 每月预算独立保存，实时显示“本月还可以使用多少”，填 0 可清除
 - 支持截图/照片 OCR 识别，也支持粘贴支付通知文字识别
 - 识别结果会先填入表单，确认后再记账
@@ -12,9 +15,17 @@
 
 ![主界面](preview/record-light.png)
 
-其他预览：[预算页](preview/budget-light.png) · [资产页](preview/assets-light.png) · [收支记录](preview/records-list.png) · [OCR 识别结果](preview/ocr-result-income.png)
+其他预览：[预算页](preview/budget-light.png) · [资产页](preview/assets-light.png) · [黄金账户](preview/gold-light.png) · [收支记录](preview/records-list.png) · [OCR 识别结果](preview/ocr-result-income.png)
 
 ## 在电脑/手机上使用
+
+### 在线访问（推荐）
+
+手机或电脑直接打开：**https://lingwang123.github.io/PocketLedger/**
+
+![在线地址二维码](preview/qr-github.png)
+
+这是部署在 GitHub Pages 的 HTTPS 版本，仓库在 [lingwang123/PocketLedger](https://github.com/lingwang123/PocketLedger)。首次打开需要联网，之后可以添加到主屏幕并离线使用。
 
 ### 手机访问（同一 Wi-Fi）
 
@@ -92,6 +103,13 @@ python serve.py --cert cert.pem --key key.pem --port 8443
 - 手动更新总资产会直接覆盖当前值；支持负数（例如净负债）。
 - 资产页下方显示累计收入、累计支出、记录笔数。
 
+### 黄金账户
+
+- 底部“黄金”页可以输入当前黄金存量，单位是**克**，最多保留 3 位小数。
+- 买入、卖出或收到黄金后手动更新数量；填 0 可清零。
+- 黄金账户**单独记录，不随收支自动增减，也不计入总资产**（总资产仍然只是现金/存款等你自己填写的金额）。
+- 后续如果需要把黄金按每克价格折算进总资产，可以再扩展。
+
 ### 识图记账（可选）
 
 - 主界面点击“识图记账”，选择账单截图或照片，浏览器本地用 [Tesseract.js](https://github.com/naptha/tesseract.js) 识别中文文字。
@@ -110,7 +128,7 @@ python serve.py --cert cert.pem --key key.pem --port 8443
 
 右上角 `⋯` 打开：
 
-- 导出备份：完整 JSON（记录、预算、资产）
+- 导出备份：完整 JSON（记录、预算、资产、黄金存量）
 - 导出表格：CSV，可用 Excel 打开
 - 导入备份：会覆盖当前数据，导入前有确认
 - 清空账本：删除全部数据，不可恢复
@@ -121,8 +139,8 @@ python serve.py --cert cert.pem --key key.pem --port 8443
 
 开发时使用 DSH 自带的 Node 和 Windows 上的无头 Edge 做了自动化验证：
 
-- **25 个单元测试**：金额解析/格式化、日期、预算、资产联动、删除/修改回滚、导入校验、账单文字识别。
-- **记账 E2E**：空账本 → 设置资产 → 记支出 → 记收入 → 设预算 → 刷新持久化 → 删除记录并回滚资产/预算。
+- **27 个单元测试**：金额与黄金存量解析/格式化、日期、预算、资产联动、黄金账户独立保存、删除/修改回滚、导入校验、账单文字识别。
+- **记账 E2E**：空账本 → 设置资产 → 设置黄金存量 → 记支出 → 记收入 → 设预算 → 刷新持久化 → 删除记录并回滚资产/预算。
 - **识图 E2E**：粘贴文字识别；微信支出截图、支付宝收入截图、深色模式截图 OCR 并记账。
 - **PWA E2E**：Service Worker 安装接管、manifest 解析、可安装性检查、应用外壳缓存、断网刷新后账本仍可用。
 
@@ -133,7 +151,7 @@ python serve.py --cert cert.pem --key key.pem --port 8443
 
 ## 已知限制
 
-- 只支持人民币（¥），分类是内置固定集合，不支持自定义分类。
+- 账本只支持人民币（¥），分类是内置固定集合，不支持自定义分类；黄金账户以克单独记录，不自动折算成金额。
 - 没有账号、云同步、多设备同步、多人共享。
 - 记录只能删除后重记，暂不支持直接编辑一笔已有记录。
 - 预算按月份保存，新月份不会自动沿用上月。
@@ -161,7 +179,7 @@ pocket-ledger/
 
 ## 更新与维护提示
 
-- 修改 `app.js`、`styles.css` 等静态资源后，请把 `sw.js` 里的 `CACHE_NAME` 版本号加一（例如 `pocket-ledger-v1` → `pocket-ledger-v2`），否则已经安装过 PWA 的手机可能继续用旧缓存。
+- 修改 `app.js`、`styles.css` 等静态资源后，请把 `sw.js` 里的 `CACHE_NAME` 版本号加一（例如 `pocket-ledger-v2` → `pocket-ledger-v3`），否则已经安装过 PWA 的手机可能继续用旧缓存。
 - 更换 Wi-Fi 或路由器可能改变电脑局域网 IP；重新运行 `start-phone.cmd` 会打印新的手机访问地址。
 - 建议定期在手机 App 里点右上角 `⋯` → 导出备份，保存到手机文件或云盘。
 

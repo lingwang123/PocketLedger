@@ -5,6 +5,8 @@ import {
   createInitialState,
   currentMonthKey,
   formatAmountInput,
+  formatGoldGrams,
+  formatGoldInput,
   formatMoney,
   getBudgetStatus,
   getCategory,
@@ -17,9 +19,11 @@ import {
   normalizeState,
   parseAmountToCents,
   parseBillText,
+  parseGoldGramsToMilligrams,
   parseSignedAmountToCents,
   removeTransaction,
   setBudget,
+  setGoldHoldings,
   setTotalAssets,
   sortTransactionsForDisplay,
   toDateKey,
@@ -61,6 +65,9 @@ const els = {
   totalIncome: $('#totalIncome'),
   totalExpense: $('#totalExpense'),
   totalCount: $('#totalCount'),
+  goldTotal: $('#goldTotal'),
+  goldInput: $('#goldInput'),
+  goldSaveBtn: $('#goldSaveBtn'),
   navBtns: $$('.nav-btn'),
   pages: $$('.page'),
   toast: $('#toast'),
@@ -128,6 +135,7 @@ function makeDemoState() {
   add('expense', 120, 'home', '日用品', 4);
   state = setBudget(state, currentMonthKey(), 300000);
   state = setTotalAssets(state, 1280050);
+  state = setGoldHoldings(state, 25000);
   return state;
 }
 
@@ -312,11 +320,19 @@ function renderAssets() {
   }
 }
 
+function renderGold() {
+  els.goldTotal.textContent = formatGoldGrams(state.gold.milligrams, { unit: true });
+  if (document.activeElement !== els.goldInput) {
+    els.goldInput.value = state.gold.milligrams ? formatGoldInput(state.gold.milligrams) : '';
+  }
+}
+
 function renderAll() {
   renderRecord();
   renderRecent();
   renderBudget();
   renderAssets();
+  renderGold();
 }
 
 function setPage(page) {
@@ -333,6 +349,7 @@ function setPage(page) {
   }
   if (page === 'budget') renderBudget();
   if (page === 'assets') renderAssets();
+  if (page === 'gold') renderGold();
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 
@@ -408,6 +425,20 @@ function handleSaveAssets() {
   }
   els.assetInput.blur();
   commit(setTotalAssets(state, cents), `总资产已更新为 ${formatMoney(cents)}`);
+}
+
+function handleSaveGold() {
+  const milligrams = parseGoldGramsToMilligrams(els.goldInput.value);
+  if (milligrams == null) {
+    showToast('请输入正确的黄金存量（例如 12.5，单位克）');
+    els.goldInput.focus();
+    return;
+  }
+  els.goldInput.blur();
+  const message = milligrams === 0
+    ? '黄金存量已清零'
+    : `黄金存量已更新为 ${formatGoldGrams(milligrams, { unit: true })}`;
+  commit(setGoldHoldings(state, milligrams), message);
 }
 
 let confirmAction = null;
@@ -810,6 +841,7 @@ function bindEvents() {
   els.saveBtn.addEventListener('click', handleSaveTransaction);
   els.budgetSaveBtn.addEventListener('click', handleSaveBudget);
   els.assetSaveBtn.addEventListener('click', handleSaveAssets);
+  els.goldSaveBtn.addEventListener('click', handleSaveGold);
 
   els.amountInput.addEventListener('keydown', (event) => {
     if (event.key === 'Enter') handleSaveTransaction();
@@ -822,6 +854,9 @@ function bindEvents() {
   });
   els.assetInput.addEventListener('keydown', (event) => {
     if (event.key === 'Enter') handleSaveAssets();
+  });
+  els.goldInput.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') handleSaveGold();
   });
 
   els.transactionList.addEventListener('click', (event) => {

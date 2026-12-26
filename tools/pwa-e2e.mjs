@@ -161,9 +161,9 @@ try {
 }
 
 const cacheNames = await evaluate(`caches.keys()`);
-assert.equal(cacheNames.includes('pocket-ledger-v1'), true, '应用缓存未创建');
+assert.equal(cacheNames.includes('pocket-ledger-v2'), true, '应用缓存未创建');
 const cachedUrls = await evaluate(`(async () => {
-  const cache = await caches.open('pocket-ledger-v1');
+  const cache = await caches.open('pocket-ledger-v2');
   return (await cache.keys()).map((request) => request.url);
 })()`);
 for (const expected of ['index.html', 'styles.css', 'app.js', 'ledger-core.js', 'manifest.webmanifest', 'icons/icon-192.png']) {

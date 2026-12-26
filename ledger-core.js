@@ -2,8 +2,9 @@
 // 所有金额都以「分」为单位的整数保存，避免浮点误差。
 
 export const STORAGE_KEY = 'pocket-ledger:v1';
-export const DATA_VERSION = 1;
+export const DATA_VERSION = 2;
 export const MAX_AMOUNT_CENTS = 999_999_999_999; // 约 99.99 亿元
+export const MAX_GOLD_MILLIGRAMS = 1_000_000_000; // 1,000,000 克
 
 export const CATEGORIES = {
   expense: [
@@ -38,6 +39,7 @@ export function createInitialState(now = new Date()) {
     transactions: [],
     budgets: {},
     assets: { totalCents: 0, updatedAt: null },
+    gold: { milligrams: 0, updatedAt: null },
     createdAt: iso,
     updatedAt: iso,
   };
@@ -109,6 +111,54 @@ export function formatMoney(cents, options = {}) {
   const yuan = Math.floor(absolute / 100);
   const fen = String(absolute % 100).padStart(2, '0');
   return `${sign}${symbol}${yuan.toLocaleString('en-US')}.${fen}`;
+}
+
+/** 解析黄金存量（克）为毫克整数；允许 0，最多 3 位小数。 */
+export function parseGoldGramsToMilligrams(input) {
+  if (input == null) return null;
+  let text = String(input)
+    .replace(/[０-９]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xfee0))
+    .replace(/．/g, '.')
+    .replace(/，/g, ',')
+    .replace(/[克gG]/g, '')
+    .replace(/\s+/g, '')
+    .trim();
+  if (!/^(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d{1,3})?$/.test(text)) return null;
+  text = text.replace(/,/g, '');
+  const [wholePart, fractionPart = ''] = text.split('.');
+  const milligrams = Number(wholePart) * 1000 + Number((fractionPart + '000').slice(0, 3));
+  if (!Number.isSafeInteger(milligrams) || milligrams < 0 || milligrams > MAX_GOLD_MILLIGRAMS) {
+    return null;
+  }
+  return milligrams;
+}
+
+/** 把毫克格式化为克（最多 3 位小数，去掉多余的 0）。 */
+export function formatGoldGrams(milligrams, options = {}) {
+  const { unit = false, placeholder = '--' } = options;
+  if (milligrams == null || !Number.isFinite(milligrams)) return placeholder;
+  const value = Math.max(0, Math.round(milligrams));
+  const whole = Math.floor(value / 1000);
+  const fraction = String(value % 1000).padStart(3, '0').replace(/0+$/, '');
+  const text = fraction ? `${whole.toLocaleString('en-US')}.${fraction}` : whole.toLocaleString('en-US');
+  return unit ? `${text} 克` : text;
+}
+
+export function formatGoldInput(milligrams) {
+  if (milligrams == null || !Number.isFinite(milligrams)) return '';
+  return formatGoldGrams(milligrams);
+}
+
+export function setGoldHoldings(state, milligrams, now = new Date()) {
+  if (!Number.isInteger(milligrams) || milligrams < 0 || milligrams > MAX_GOLD_MILLIGRAMS) {
+    throw new Error('黄金存量不正确');
+  }
+  const iso = now.toISOString();
+  return {
+    ...state,
+    gold: { milligrams, updatedAt: iso },
+    updatedAt: iso,
+  };
 }
 
 /** 不带货币符号和千分位的金额，用于回填输入框。 */
@@ -368,6 +418,12 @@ export function normalizeState(raw) {
     totalCents = raw.assets.totalCents;
   }
 
+  let goldMilligrams = 0;
+  if (raw.gold && Number.isInteger(raw.gold.milligrams)
+    && raw.gold.milligrams >= 0 && raw.gold.milligrams <= MAX_GOLD_MILLIGRAMS) {
+    goldMilligrams = raw.gold.milligrams;
+  }
+
   return {
     version: DATA_VERSION,
     transactions,
@@ -375,6 +431,10 @@ export function normalizeState(raw) {
     assets: {
       totalCents,
       updatedAt: typeof raw.assets?.updatedAt === 'string' ? raw.assets.updatedAt : null,
+    },
+    gold: {
+      milligrams: goldMilligrams,
+      updatedAt: typeof raw.gold?.updatedAt === 'string' ? raw.gold.updatedAt : null,
     },
     createdAt: typeof raw.createdAt === 'string' ? raw.createdAt : base.createdAt,
     updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : base.updatedAt,

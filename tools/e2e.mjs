@@ -144,6 +144,20 @@ assert.equal(await text('#assetTotal'), '¥1,000.00');
 assert.equal((await readLedger()).assets.totalCents, 100000);
 console.log('✓ 设置总资产');
 
+// 1.5) 设置黄金存量 12.5 克，且不影响总资产
+await click('.nav-btn[data-target="gold"]');
+await setValue('#goldInput', '12.5');
+await click('#goldSaveBtn');
+assert.equal(await text('#goldTotal'), '12.5 克');
+{
+  const goldLedger = await readLedger();
+  assert.equal(goldLedger.gold.milligrams, 12500);
+  assert.equal(goldLedger.assets.totalCents, 100000);
+}
+await click('.nav-btn[data-target="assets"]');
+assert.equal(await text('#assetTotal'), '¥1,000.00');
+console.log('✓ 黄金存量独立保存，不改变总资产');
+
 // 2) 记一笔支出 25.50，资产应变为 974.50
 await click('.nav-btn[data-target="record"]');
 await setValue('#amountInput', '25.5');
@@ -197,7 +211,9 @@ await click('.nav-btn[data-target="assets"]');
 assert.equal(await text('#assetTotal'), '¥1,074.50');
 await click('.nav-btn[data-target="budget"]');
 assert.equal(await text('#budgetRemaining'), '¥2,974.50');
-console.log('✓ 刷新后数据持久化');
+await click('.nav-btn[data-target="gold"]');
+assert.equal(await text('#goldTotal'), '12.5 克');
+console.log('✓ 刷新后数据持久化（含黄金存量）');
 
 // 6) 删除“午饭”这笔支出，资产应恢复为 1100.00，预算恢复为 3000.00
 await click('.nav-btn[data-target="record"]');
