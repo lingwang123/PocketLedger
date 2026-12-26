@@ -1,0 +1,252 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1, user-scalable=no">
+  <meta name="theme-color" content="#0f766e">
+  <meta name="color-scheme" content="light dark">
+  <meta name="description" content="小账本——方便的个人收支记账 App：记一笔、月度预算、资产账户">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="小账本">
+  <title>小账本</title>
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="icon" href="./icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+<div class="app" id="app">
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark" aria-hidden="true">¥</div>
+      <div class="brand-text">
+        <div class="brand-name">小账本</div>
+        <div class="brand-sub" id="topMonth">--</div>
+      </div>
+    </div>
+    <button class="icon-btn" id="dataBtn" type="button" aria-label="数据备份与导出">
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/>
+      </svg>
+    </button>
+  </header>
+
+  <main id="main">
+    <!-- ===== 记账主界面 ===== -->
+    <section class="page is-active" id="page-record" data-page="record">
+      <div class="hero-card">
+        <div class="hero-top">
+          <span class="hero-label">本月结余</span>
+          <span class="hero-pill" id="heroMonth">--</span>
+        </div>
+        <div class="hero-amount" id="monthBalance">¥0.00</div>
+        <div class="hero-stats">
+          <div class="hero-stat"><span>本月支出</span><strong id="monthExpense">¥0.00</strong></div>
+          <div class="hero-divider" aria-hidden="true"></div>
+          <div class="hero-stat"><span>本月收入</span><strong id="monthIncome">¥0.00</strong></div>
+        </div>
+      </div>
+
+      <section class="card composer" aria-label="记一笔">
+        <div class="segmented" role="tablist" aria-label="收支类型">
+          <button class="seg-btn is-active" type="button" role="tab" aria-selected="true" data-type="expense">支出</button>
+          <button class="seg-btn" type="button" role="tab" aria-selected="false" data-type="income">收入</button>
+        </div>
+
+        <label class="amount-wrap">
+          <span class="currency" aria-hidden="true">¥</span>
+          <input id="amountInput" class="amount-input" type="text" inputmode="decimal" autocomplete="off" placeholder="0.00" aria-label="金额">
+        </label>
+
+        <div class="field-label">分类</div>
+        <div class="chips" id="categoryChips" role="radiogroup" aria-label="分类"></div>
+
+        <div class="meta-row">
+          <label class="meta-field">
+            <span>日期</span>
+            <input id="dateInput" type="date">
+          </label>
+          <label class="meta-field meta-note">
+            <span>备注</span>
+            <input id="noteInput" type="text" maxlength="60" autocomplete="off" placeholder="可选">
+          </label>
+        </div>
+
+        <button id="saveBtn" class="primary-btn" type="button">记一笔</button>
+        <div class="composer-actions">
+          <button id="ocrBtn" class="ghost-btn" type="button">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h3l1.5-2h7L17 8h3v10H4z"/><circle cx="12" cy="13" r="3.2"/></svg>
+            识图记账
+          </button>
+          <button id="textBtn" class="ghost-btn" type="button">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="4" width="12" height="16" rx="2"/><path d="M9 9h6M9 13h6M9 17h4"/></svg>
+            粘贴识别
+          </button>
+        </div>
+      </section>
+
+      <section class="recent" aria-label="收支记录">
+        <div class="section-head">
+          <h2>收支记录</h2>
+          <span id="recentCount" class="muted"></span>
+        </div>
+        <div id="transactionList" class="tx-list"></div>
+      </section>
+    </section>
+
+    <!-- ===== 月度预算 ===== -->
+    <section class="page" id="page-budget" data-page="budget">
+      <div class="page-head">
+        <h2>月度预算</h2>
+        <span class="pill" id="budgetMonthLabel">--</span>
+      </div>
+
+      <div class="card budget-hero" id="budgetHero">
+        <div class="budget-label" id="budgetRemainingLabel">本月还可以使用</div>
+        <div class="budget-remaining" id="budgetRemaining">--</div>
+        <div class="progress" aria-hidden="true"><div class="progress-bar" id="budgetProgress"></div></div>
+        <div class="budget-row">
+          <span>已花费 <strong id="budgetSpent">¥0.00</strong></span>
+          <span>预算 <strong id="budgetTotal">未设置</strong></span>
+        </div>
+        <div class="budget-tip" id="budgetTip">设置本月预算后，这里会显示还能花多少。</div>
+      </div>
+
+      <div class="card form-card">
+        <h3>设置本月预算</h3>
+        <label class="money-input-wrap">
+          <span aria-hidden="true">¥</span>
+          <input id="budgetInput" type="text" inputmode="decimal" autocomplete="off" placeholder="例如 3000" aria-label="本月预算金额">
+        </label>
+        <button id="budgetSaveBtn" class="primary-btn" type="button">保存预算</button>
+        <p class="hint">预算只统计本月支出；收入不会占用预算。填 0 可清除预算。</p>
+      </div>
+    </section>
+
+    <!-- ===== 资产账户 ===== -->
+    <section class="page" id="page-assets" data-page="assets">
+      <div class="page-head">
+        <h2>资产账户</h2>
+      </div>
+
+      <div class="card asset-hero">
+        <div class="asset-label">当前总资产</div>
+        <div class="asset-total" id="assetTotal">¥0.00</div>
+        <div class="asset-hint">每记一笔收入自动增加，每记一笔支出自动减少</div>
+      </div>
+
+      <div class="card form-card">
+        <h3>更新总资产</h3>
+        <label class="money-input-wrap">
+          <span aria-hidden="true">¥</span>
+          <input id="assetInput" type="text" inputmode="decimal" autocomplete="off" placeholder="输入目前的总资产" aria-label="当前总资产">
+        </label>
+        <button id="assetSaveBtn" class="primary-btn" type="button">保存资产</button>
+        <p class="hint">手动更新会直接改成你填写的金额；之后每笔记账会自动增减。</p>
+      </div>
+
+      <div class="card stats-card">
+        <div class="stat-row"><span>累计收入</span><strong id="totalIncome">¥0.00</strong></div>
+        <div class="stat-row"><span>累计支出</span><strong id="totalExpense">¥0.00</strong></div>
+        <div class="stat-row"><span>记录笔数</span><strong id="totalCount">0</strong></div>
+      </div>
+    </section>
+  </main>
+
+  <nav class="bottom-nav" aria-label="主导航">
+    <button class="nav-btn is-active" type="button" data-target="record" aria-current="page">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="3" width="14" height="18" rx="3"/><path d="M9 8h6M9 12h6M9 16h4"/></svg>
+      <span>记账</span>
+    </button>
+    <button class="nav-btn" type="button" data-target="budget">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 9 9h-9z"/><path d="M12 3v9h9"/></svg>
+      <span>预算</span>
+    </button>
+    <button class="nav-btn" type="button" data-target="assets">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="18" height="13" rx="3"/><path d="M3 10h18"/><circle cx="17" cy="14.5" r="1.1"/></svg>
+      <span>资产</span>
+    </button>
+  </nav>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <!-- 通用确认框 -->
+  <dialog id="confirmDialog" class="sheet confirm-sheet">
+    <div class="sheet-handle" aria-hidden="true"></div>
+    <h3 class="sheet-title" id="confirmTitle">请确认</h3>
+    <p class="sheet-text" id="confirmText"></p>
+    <div class="sheet-actions two">
+      <button class="ghost-btn" id="confirmCancel" type="button">取消</button>
+      <button class="danger-btn" id="confirmOk" type="button">确定</button>
+    </div>
+  </dialog>
+
+  <!-- 识图记账 -->
+  <dialog id="ocrDialog" class="sheet">
+    <div class="sheet-handle" aria-hidden="true"></div>
+    <h3 class="sheet-title">识图记账</h3>
+    <p class="sheet-text">选择账单截图或照片，我会尝试识别金额、日期和分类，识别后你可以再修改。</p>
+    <div class="ocr-preview" id="ocrPreviewWrap" hidden>
+      <img id="ocrPreview" alt="待识别的账单图片">
+    </div>
+    <div class="ocr-progress" id="ocrProgressWrap" hidden>
+      <div class="progress"><div class="progress-bar" id="ocrProgressBar"></div></div>
+      <span id="ocrStatus" role="status">准备识别…</span>
+    </div>
+    <p class="ocr-note" id="ocrNote">首次识别需要联网下载文字识别模型，可能需要几秒钟。</p>
+    <div class="sheet-actions two">
+      <button class="ghost-btn" id="ocrCancel" type="button">取消</button>
+      <button class="primary-btn" id="ocrPick" type="button">选择图片</button>
+    </div>
+  </dialog>
+
+  <!-- 粘贴文字识别 -->
+  <dialog id="textDialog" class="sheet">
+    <div class="sheet-handle" aria-hidden="true"></div>
+    <h3 class="sheet-title">粘贴识别</h3>
+    <p class="sheet-text">把支付/收款通知或账单文字粘贴进来，我会从中提取金额、日期和分类。</p>
+    <textarea id="textInput" rows="5" maxlength="2000" placeholder="例如：微信支付凭证 付款 12.50 元 2026-12-26 …"></textarea>
+    <p class="ocr-note" id="textHint" role="status"></p>
+    <div class="sheet-actions two">
+      <button class="ghost-btn" id="textCancel" type="button">取消</button>
+      <button class="primary-btn" id="textParse" type="button">识别并填入</button>
+    </div>
+  </dialog>
+
+  <!-- 数据备份 -->
+  <dialog id="dataDialog" class="sheet">
+    <div class="sheet-handle" aria-hidden="true"></div>
+    <h3 class="sheet-title">数据与备份</h3>
+    <p class="sheet-text">你的账本只保存在这台设备的浏览器里，不会上传。建议定期导出备份。</p>
+    <div class="data-actions">
+      <button class="data-action" id="exportJsonBtn" type="button">
+        <span class="data-action-icon">⬇️</span>
+        <span><strong>导出备份</strong><small>保存为 JSON 文件，可完整恢复</small></span>
+      </button>
+      <button class="data-action" id="exportCsvBtn" type="button">
+        <span class="data-action-icon">📊</span>
+        <span><strong>导出表格</strong><small>CSV 文件，可用 Excel 打开</small></span>
+      </button>
+      <button class="data-action" id="importBtn" type="button">
+        <span class="data-action-icon">📥</span>
+        <span><strong>导入备份</strong><small>从 JSON 文件恢复，会覆盖当前数据</small></span>
+      </button>
+      <button class="data-action danger" id="clearBtn" type="button">
+        <span class="data-action-icon">🗑️</span>
+        <span><strong>清空账本</strong><small>删除所有记录、预算和资产数据</small></span>
+      </button>
+    </div>
+    <div class="sheet-actions one">
+      <button class="ghost-btn" id="dataClose" type="button">关闭</button>
+    </div>
+  </dialog>
+
+  <input type="file" id="imageInput" accept="image/*" hidden>
+  <input type="file" id="importInput" accept="application/json,.json" hidden>
+</div>
+
+<script type="module" src="./app.js"></script>
+</body>
+</html>

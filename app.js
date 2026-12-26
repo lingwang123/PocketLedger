@@ -1,0 +1,919 @@
+import {
+  CATEGORIES,
+  STORAGE_KEY,
+  addTransaction,
+  createInitialState,
+  currentMonthKey,
+  formatAmountInput,
+  formatMoney,
+  getBudgetStatus,
+  getCategory,
+  getCategoryLabel,
+  getMonthSummary,
+  getOverallTotals,
+  isValidDateKey,
+  monthBounds,
+  monthLabel,
+  normalizeState,
+  parseAmountToCents,
+  parseBillText,
+  parseSignedAmountToCents,
+  removeTransaction,
+  setBudget,
+  setTotalAssets,
+  sortTransactionsForDisplay,
+  toDateKey,
+} from './ledger-core.js';
+
+const $ = (selector) => document.querySelector(selector);
+const $$ = (selector) => [...document.querySelectorAll(selector)];
+
+const els = {
+  topMonth: $('#topMonth'),
+  dataBtn: $('#dataBtn'),
+  monthBalance: $('#monthBalance'),
+  monthExpense: $('#monthExpense'),
+  monthIncome: $('#monthIncome'),
+  heroMonth: $('#heroMonth'),
+  segBtns: $$('.seg-btn'),
+  amountInput: $('#amountInput'),
+  categoryChips: $('#categoryChips'),
+  dateInput: $('#dateInput'),
+  noteInput: $('#noteInput'),
+  saveBtn: $('#saveBtn'),
+  ocrBtn: $('#ocrBtn'),
+  textBtn: $('#textBtn'),
+  transactionList: $('#transactionList'),
+  recentCount: $('#recentCount'),
+  budgetMonthLabel: $('#budgetMonthLabel'),
+  budgetHero: $('#budgetHero'),
+  budgetRemainingLabel: $('#budgetRemainingLabel'),
+  budgetRemaining: $('#budgetRemaining'),
+  budgetProgress: $('#budgetProgress'),
+  budgetSpent: $('#budgetSpent'),
+  budgetTotal: $('#budgetTotal'),
+  budgetTip: $('#budgetTip'),
+  budgetInput: $('#budgetInput'),
+  budgetSaveBtn: $('#budgetSaveBtn'),
+  assetTotal: $('#assetTotal'),
+  assetInput: $('#assetInput'),
+  assetSaveBtn: $('#assetSaveBtn'),
+  totalIncome: $('#totalIncome'),
+  totalExpense: $('#totalExpense'),
+  totalCount: $('#totalCount'),
+  navBtns: $$('.nav-btn'),
+  pages: $$('.page'),
+  toast: $('#toast'),
+  confirmDialog: $('#confirmDialog'),
+  confirmTitle: $('#confirmTitle'),
+  confirmText: $('#confirmText'),
+  confirmCancel: $('#confirmCancel'),
+  confirmOk: $('#confirmOk'),
+  dataDialog: $('#dataDialog'),
+  dataClose: $('#dataClose'),
+  exportJsonBtn: $('#exportJsonBtn'),
+  exportCsvBtn: $('#exportCsvBtn'),
+  importBtn: $('#importBtn'),
+  clearBtn: $('#clearBtn'),
+  importInput: $('#importInput'),
+  imageInput: $('#imageInput'),
+  ocrDialog: $('#ocrDialog'),
+  ocrPreviewWrap: $('#ocrPreviewWrap'),
+  ocrPreview: $('#ocrPreview'),
+  ocrProgressWrap: $('#ocrProgressWrap'),
+  ocrProgressBar: $('#ocrProgressBar'),
+  ocrStatus: $('#ocrStatus'),
+  ocrNote: $('#ocrNote'),
+  ocrPick: $('#ocrPick'),
+  ocrCancel: $('#ocrCancel'),
+  textDialog: $('#textDialog'),
+  textInput: $('#textInput'),
+  textHint: $('#textHint'),
+  textParse: $('#textParse'),
+  textCancel: $('#textCancel'),
+};
+
+const ui = {
+  page: 'record',
+  type: 'expense',
+  category: 'food',
+  budgetMonth: currentMonthKey(),
+};
+
+const params = new URLSearchParams(location.search);
+const demoMode = params.get('demo') === '1';
+
+/** 演示数据：只用于预览界面（?demo=1），不会写入本机账本。 */
+function makeDemoState() {
+  let state = createInitialState();
+  const now = new Date();
+  const dayInMonth = (offset) => {
+    const date = new Date(now.getFullYear(), now.getMonth(), Math.max(1, now.getDate() - offset));
+    return toDateKey(date);
+  };
+  const add = (type, yuan, category, note, offset) => {
+    state = addTransaction(state, {
+      type,
+      amountCents: Math.round(yuan * 100),
+      category,
+      date: dayInMonth(offset),
+      note,
+    });
+  };
+  add('income', 8000, 'salary', '工资', 3);
+  add('expense', 25.5, 'food', '午饭', 0);
+  add('expense', 4, 'transport', '地铁', 0);
+  add('expense', 199, 'shopping', '冬装', 1);
+  add('expense', 45, 'entertainment', '电影', 2);
+  add('expense', 120, 'home', '日用品', 4);
+  state = setBudget(state, currentMonthKey(), 300000);
+  state = setTotalAssets(state, 1280050);
+  return state;
+}
+
+function loadState() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return createInitialState();
+    return normalizeState(JSON.parse(raw));
+  } catch (error) {
+    console.warn('读取本地账本失败，已从空账本开始：', error);
+    return createInitialState();
+  }
+}
+
+let state = demoMode ? makeDemoState() : loadState();
+
+function saveState(nextState) {
+  if (demoMode) return true;
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(nextState));
+    return true;
+  } catch (error) {
+    console.error('保存本地账本失败：', error);
+    return false;
+  }
+}
+
+function showToast(message) {
+  els.toast.textContent = message;
+  els.toast.classList.add('show');
+  clearTimeout(showToast.timer);
+  showToast.timer = setTimeout(() => els.toast.classList.remove('show'), 2400);
+}
+
+function renderChips() {
+  els.categoryChips.replaceChildren();
+  for (const category of CATEGORIES[ui.type]) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = `chip${category.id === ui.category ? ' is-active' : ''}`;
+    button.dataset.category = category.id;
+    button.setAttribute('role', 'radio');
+    button.setAttribute('aria-checked', String(category.id === ui.category));
+    const emoji = document.createElement('span');
+    emoji.className = 'emoji';
+    emoji.textContent = category.emoji;
+    const label = document.createElement('span');
+    label.textContent = category.label;
+    button.append(emoji, label);
+    button.addEventListener('click', () => {
+      ui.category = category.id;
+      renderChips();
+    });
+    els.categoryChips.append(button);
+  }
+}
+
+function setType(type) {
+  ui.type = type;
+  if (!getCategory(type, ui.category)) ui.category = CATEGORIES[type][0].id;
+  for (const button of els.segBtns) {
+    const active = button.dataset.type === type;
+    button.classList.toggle('is-active', active);
+    button.setAttribute('aria-selected', String(active));
+  }
+  renderChips();
+}
+
+function formatShortDate(dateKey) {
+  const [year, month, day] = dateKey.split('-').map(Number);
+  const thisYear = new Date().getFullYear();
+  return year === thisYear ? `${month}月${day}日` : `${year}年${month}月${day}日`;
+}
+
+function renderRecord() {
+  const month = currentMonthKey();
+  const summary = getMonthSummary(state, month);
+  els.monthBalance.textContent = formatMoney(summary.netCents);
+  els.monthExpense.textContent = formatMoney(summary.expenseCents);
+  els.monthIncome.textContent = formatMoney(summary.incomeCents);
+  els.heroMonth.textContent = monthLabel(month);
+  els.topMonth.textContent = monthLabel(month);
+}
+
+function renderRecent() {
+  const transactions = sortTransactionsForDisplay(state.transactions);
+  els.recentCount.textContent = transactions.length ? `共 ${transactions.length} 笔` : '';
+
+  if (transactions.length === 0) {
+    const empty = document.createElement('div');
+    empty.className = 'empty';
+    const emoji = document.createElement('span');
+    emoji.className = 'empty-emoji';
+    emoji.textContent = '🧾';
+    empty.append(emoji, document.createTextNode('还没有记录，在上方记下第一笔吧'));
+    els.transactionList.replaceChildren(empty);
+    return;
+  }
+
+  const fragment = document.createDocumentFragment();
+  for (const transaction of transactions) {
+    const category = getCategory(transaction.type, transaction.category);
+    const item = document.createElement('div');
+    item.className = 'tx-item';
+    item.dataset.id = transaction.id;
+
+    const icon = document.createElement('div');
+    icon.className = `tx-icon ${transaction.type}`;
+    icon.textContent = category?.emoji || '🧾';
+
+    const main = document.createElement('div');
+    main.className = 'tx-main';
+    const note = document.createElement('div');
+    note.className = 'tx-note';
+    note.textContent = transaction.note || category?.label || '未命名';
+    const sub = document.createElement('div');
+    sub.className = 'tx-sub';
+    sub.textContent = `${formatShortDate(transaction.date)} · ${category?.label || '其他'}`;
+    main.append(note, sub);
+
+    const amount = document.createElement('div');
+    amount.className = `tx-amount ${transaction.type}`;
+    amount.textContent = transaction.type === 'income'
+      ? formatMoney(transaction.amountCents, { showPlus: true })
+      : formatMoney(-transaction.amountCents);
+
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.className = 'tx-delete';
+    remove.dataset.deleteId = transaction.id;
+    remove.setAttribute('aria-label', '删除这笔记录');
+    remove.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V5h6v2M7 7l1 12h8l1-12M10 11v5M14 11v5"/></svg>';
+
+    item.append(icon, main, amount, remove);
+    fragment.append(item);
+  }
+  els.transactionList.replaceChildren(fragment);
+}
+
+function renderBudget() {
+  const month = ui.budgetMonth;
+  const status = getBudgetStatus(state, month);
+  els.budgetMonthLabel.textContent = monthLabel(month);
+  els.budgetRemainingLabel.textContent = '本月还可以使用';
+  els.budgetSpent.textContent = formatMoney(status.expenseCents);
+  els.budgetTotal.textContent = status.hasBudget ? formatMoney(status.budgetCents) : '未设置';
+  els.budgetHero.classList.toggle('is-over', status.overBudget);
+  els.budgetProgress.style.width = `${Math.min(100, Math.max(0, status.percentUsed))}%`;
+
+  if (status.hasBudget) {
+    els.budgetRemaining.textContent = formatMoney(status.remainingCents);
+    if (status.overBudget) {
+      els.budgetTip.textContent = `本月已超支 ${formatMoney(-status.remainingCents)}，注意控制支出。`;
+    } else {
+      const { lastDay } = monthBounds(month);
+      const now = new Date();
+      const daysLeft = month === currentMonthKey(now)
+        ? Math.max(1, lastDay - now.getDate() + 1)
+        : lastDay;
+      const daily = Math.floor(status.remainingCents / daysLeft);
+      els.budgetTip.textContent = `本月还剩 ${daysLeft} 天，平均每天可用 ${formatMoney(daily)}。`;
+    }
+  } else {
+    els.budgetRemaining.textContent = '--';
+    els.budgetTip.textContent = '设置本月预算后，这里会显示还能花多少。';
+  }
+
+  if (document.activeElement !== els.budgetInput) {
+    els.budgetInput.value = status.hasBudget ? formatAmountInput(status.budgetCents) : '';
+  }
+}
+
+function renderAssets() {
+  const overall = getOverallTotals(state);
+  els.assetTotal.textContent = formatMoney(state.assets.totalCents);
+  els.totalIncome.textContent = formatMoney(overall.incomeCents);
+  els.totalExpense.textContent = formatMoney(overall.expenseCents);
+  els.totalCount.textContent = String(overall.count);
+
+  if (document.activeElement !== els.assetInput) {
+    els.assetInput.value = state.assets.totalCents ? formatAmountInput(state.assets.totalCents) : '';
+  }
+}
+
+function renderAll() {
+  renderRecord();
+  renderRecent();
+  renderBudget();
+  renderAssets();
+}
+
+function setPage(page) {
+  ui.page = page;
+  if (page === 'budget') ui.budgetMonth = currentMonthKey();
+  for (const section of els.pages) {
+    section.classList.toggle('is-active', section.dataset.page === page);
+  }
+  for (const button of els.navBtns) {
+    const active = button.dataset.target === page;
+    button.classList.toggle('is-active', active);
+    if (active) button.setAttribute('aria-current', 'page');
+    else button.removeAttribute('aria-current');
+  }
+  if (page === 'budget') renderBudget();
+  if (page === 'assets') renderAssets();
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+
+/** 保存状态并刷新界面；返回是否写入成功。 */
+function commit(nextState, message) {
+  state = nextState;
+  const saved = saveState(state);
+  renderAll();
+  if (!saved) {
+    showToast('保存失败：浏览器存储不可用，请先导出备份');
+    return false;
+  }
+  if (message) showToast(message);
+  return true;
+}
+
+function handleSaveTransaction() {
+  const amountCents = parseAmountToCents(els.amountInput.value);
+  if (amountCents == null) {
+    showToast('请输入正确的金额（例如 25.5）');
+    els.amountInput.focus();
+    return;
+  }
+  const date = els.dateInput.value;
+  if (!isValidDateKey(date)) {
+    showToast('请选择正确的日期');
+    els.dateInput.focus();
+    return;
+  }
+
+  const next = addTransaction(state, {
+    type: ui.type,
+    amountCents,
+    category: ui.category,
+    date,
+    note: els.noteInput.value,
+  });
+  state = next;
+  const saved = saveState(state);
+  els.amountInput.value = '';
+  els.noteInput.value = '';
+  renderAll();
+
+  if (!saved) {
+    showToast('保存失败：浏览器存储不可用，请先导出备份');
+    return;
+  }
+  const typeLabel = ui.type === 'income' ? '收入' : '支出';
+  showToast(`${typeLabel}已记录 · 当前资产 ${formatMoney(state.assets.totalCents)}`);
+}
+
+function handleSaveBudget() {
+  const text = els.budgetInput.value.trim();
+  const cents = parseSignedAmountToCents(text);
+  if (cents == null || cents < 0) {
+    showToast('请输入正确的预算金额（例如 3000）');
+    els.budgetInput.focus();
+    return;
+  }
+  els.budgetInput.blur();
+  const message = cents === 0
+    ? '本月预算已清除'
+    : `本月预算已设为 ${formatMoney(cents)}`;
+  commit(setBudget(state, ui.budgetMonth, cents), message);
+}
+
+function handleSaveAssets() {
+  const cents = parseSignedAmountToCents(els.assetInput.value);
+  if (cents == null) {
+    showToast('请输入正确的资产金额（例如 12800.50）');
+    els.assetInput.focus();
+    return;
+  }
+  els.assetInput.blur();
+  commit(setTotalAssets(state, cents), `总资产已更新为 ${formatMoney(cents)}`);
+}
+
+let confirmAction = null;
+
+function askConfirm({ title, text, okLabel = '确定', onConfirm }) {
+  els.confirmTitle.textContent = title;
+  els.confirmText.textContent = text;
+  els.confirmOk.textContent = okLabel;
+  confirmAction = onConfirm;
+  els.confirmDialog.showModal();
+}
+
+function closeDialog(dialog) {
+  if (dialog?.open) dialog.close();
+}
+
+function handleDeleteTransaction(id) {
+  const transaction = state.transactions.find((item) => item.id === id);
+  if (!transaction) return;
+  const category = getCategory(transaction.type, transaction.category);
+  const name = transaction.note || category?.label || '未命名';
+  const amount = transaction.type === 'income'
+    ? formatMoney(transaction.amountCents)
+    : formatMoney(-transaction.amountCents);
+  askConfirm({
+    title: '删除这笔记录？',
+    text: `${name} · ${amount}。删除后，资产账户会自动恢复这笔钱。`,
+    okLabel: '删除',
+    onConfirm: () => {
+      commit(removeTransaction(state, transaction.id), '记录已删除');
+    },
+  });
+}
+
+function csvEscape(value) {
+  const text = String(value ?? '');
+  return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+}
+
+function downloadBlob(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1500);
+}
+
+function exportJsonBackup() {
+  const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
+  downloadBlob(blob, `小账本-备份-${toDateKey()}.json`);
+  closeDialog(els.dataDialog);
+  showToast('备份文件已导出');
+}
+
+function exportCsvFile() {
+  const rows = [['日期', '类型', '分类', '金额(元)', '备注', '记录时间']];
+  const transactions = sortTransactionsForDisplay(state.transactions).reverse();
+  for (const tx of transactions) {
+    rows.push([
+      tx.date,
+      tx.type === 'income' ? '收入' : '支出',
+      getCategoryLabel(tx.type, tx.category),
+      (tx.amountCents / 100).toFixed(2),
+      tx.note,
+      tx.createdAt,
+    ]);
+  }
+  const csv = `\uFEFF${rows.map((row) => row.map(csvEscape).join(',')).join('\r\n')}`;
+  downloadBlob(new Blob([csv], { type: 'text/csv;charset=utf-8' }), `小账本-流水-${toDateKey()}.csv`);
+  closeDialog(els.dataDialog);
+  showToast('表格文件已导出');
+}
+
+async function handleImportFile(file) {
+  if (!file) return;
+  let parsed;
+  try {
+    parsed = JSON.parse(await file.text());
+  } catch {
+    closeDialog(els.dataDialog);
+    showToast('导入失败：这不是有效的 JSON 文件');
+    return;
+  }
+  if (!parsed || !Array.isArray(parsed.transactions)) {
+    closeDialog(els.dataDialog);
+    showToast('导入失败：这不是小账本的备份文件');
+    return;
+  }
+  const next = normalizeState(parsed);
+  closeDialog(els.dataDialog);
+  askConfirm({
+    title: '导入备份？',
+    text: `将用备份中的 ${next.transactions.length} 笔记录覆盖当前数据，导入后无法自动撤销。`,
+    okLabel: '导入',
+    onConfirm: () => commit(next, `已导入 ${next.transactions.length} 笔记录`),
+  });
+}
+
+function handleClearAll() {
+  closeDialog(els.dataDialog);
+  askConfirm({
+    title: '清空账本？',
+    text: '所有记录、预算和资产数据都会被删除，且无法恢复。建议先导出备份。',
+    okLabel: '清空',
+    onConfirm: () => commit(createInitialState(), '账本已清空'),
+  });
+}
+
+// ===== 截图/照片识别（Tesseract.js，首次使用需联网下载模型）=====
+
+const OCR_SCRIPT_URL = 'https://cdn.jsdelivr.net/npm/tesseract.js@7.0.0/dist/tesseract.min.js';
+const OCR_LANG_PATH = 'https://cdn.jsdelivr.net/npm/@tesseract.js-data/chi_sim@1.0.0/4.0.0_best_int';
+
+let ocrScriptPromise = null;
+let ocrWorkerPromise = null;
+let ocrProgressHandler = null;
+let ocrJobId = 0;
+let ocrBusy = false;
+let ocrPreviewUrl = null;
+
+function loadTesseractScript() {
+  if (window.Tesseract) return Promise.resolve(window.Tesseract);
+  if (!ocrScriptPromise) {
+    ocrScriptPromise = new Promise((resolve, reject) => {
+      const script = document.createElement('script');
+      script.src = OCR_SCRIPT_URL;
+      script.async = true;
+      script.onload = () => {
+        if (window.Tesseract) resolve(window.Tesseract);
+        else reject(new Error('识别脚本未正确加载'));
+      };
+      script.onerror = () => reject(new Error('识别脚本加载失败'));
+      document.head.append(script);
+    }).catch((error) => {
+      ocrScriptPromise = null;
+      throw error;
+    });
+  }
+  return ocrScriptPromise;
+}
+
+async function getOcrWorker() {
+  if (!ocrWorkerPromise) {
+    ocrWorkerPromise = (async () => {
+      const Tesseract = await loadTesseractScript();
+      return Tesseract.createWorker('chi_sim', 1, {
+        langPath: OCR_LANG_PATH,
+        logger: (message) => ocrProgressHandler?.(message),
+        errorHandler: (error) => console.error('OCR worker error:', error),
+      });
+    })().catch((error) => {
+      ocrWorkerPromise = null;
+      throw error;
+    });
+  }
+  return ocrWorkerPromise;
+}
+
+async function terminateOcrWorker() {
+  const promise = ocrWorkerPromise;
+  ocrWorkerPromise = null;
+  if (!promise) return;
+  try {
+    const worker = await promise;
+    await worker.terminate();
+  } catch {
+    // 初始化失败时没有可终止的 worker
+  }
+}
+
+function setOcrProgress(message, progress) {
+  els.ocrStatus.textContent = message;
+  els.ocrProgressBar.style.width = `${Math.max(0, Math.min(100, Math.round(progress * 100)))}%`;
+}
+
+function updateOcrProgress(message) {
+  const status = message?.status || '';
+  const progress = typeof message?.progress === 'number' ? message.progress : 0;
+  const stages = [
+    { match: 'loading tesseract core', label: '加载识别引擎…', start: 0.02, end: 0.2 },
+    { match: 'initializing tesseract', label: '初始化引擎…', start: 0.2, end: 0.25 },
+    { match: 'loading language traineddata', label: '下载中文识别模型…', start: 0.25, end: 0.6 },
+    { match: 'initializing api', label: '准备识别…', start: 0.6, end: 0.68 },
+    { match: 'recognizing text', label: '正在识别文字…', start: 0.68, end: 1 },
+  ];
+  const stage = stages.find((item) => status.includes(item.match));
+  if (!stage) {
+    setOcrProgress(status || '处理中…', progress);
+    return;
+  }
+  setOcrProgress(stage.label, stage.start + progress * (stage.end - stage.start));
+}
+
+function loadImageFile(file) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const image = new Image();
+    image.onload = () => {
+      URL.revokeObjectURL(url);
+      resolve(image);
+    };
+    image.onerror = () => {
+      URL.revokeObjectURL(url);
+      reject(new Error('图片无法读取'));
+    };
+    image.src = url;
+  });
+}
+
+async function prepareImageForOcr(file) {
+  const image = await loadImageFile(file);
+  const width = image.naturalWidth || image.width;
+  const height = image.naturalHeight || image.height;
+  if (!width || !height) throw new Error('图片尺寸无效');
+  const maxSide = 2400;
+  const scale = Math.min(1, maxSide / Math.max(width, height));
+  const targetWidth = Math.max(1, Math.round(width * scale));
+  const targetHeight = Math.max(1, Math.round(height * scale));
+
+  const canvas = document.createElement('canvas');
+  canvas.width = targetWidth;
+  canvas.height = targetHeight;
+  const context = canvas.getContext('2d', { willReadFrequently: true });
+  context.drawImage(image, 0, 0, targetWidth, targetHeight);
+
+  const imageData = context.getImageData(0, 0, targetWidth, targetHeight);
+  const pixels = imageData.data;
+  let total = 0;
+  let samples = 0;
+  for (let i = 0; i < pixels.length; i += 4 * 31) {
+    total += pixels[i] * 0.299 + pixels[i + 1] * 0.587 + pixels[i + 2] * 0.114;
+    samples += 1;
+  }
+  const invert = samples > 0 && total / samples < 110;
+  for (let i = 0; i < pixels.length; i += 4) {
+    const gray = Math.round(pixels[i] * 0.299 + pixels[i + 1] * 0.587 + pixels[i + 2] * 0.114);
+    const value = invert ? 255 - gray : gray;
+    pixels[i] = value;
+    pixels[i + 1] = value;
+    pixels[i + 2] = value;
+  }
+  context.putImageData(imageData, 0, 0);
+  return canvas;
+}
+
+function clearOcrPreview() {
+  if (ocrPreviewUrl) {
+    URL.revokeObjectURL(ocrPreviewUrl);
+    ocrPreviewUrl = null;
+  }
+  els.ocrPreview.removeAttribute('src');
+  els.ocrPreviewWrap.hidden = true;
+}
+
+function showOcrMessage(message) {
+  els.ocrProgressWrap.hidden = false;
+  els.ocrProgressBar.style.width = '0%';
+  els.ocrStatus.textContent = message;
+  els.ocrNote.textContent = '你可以重新选择图片，或点“取消”后手动输入。';
+  els.ocrPick.disabled = false;
+  els.ocrPick.textContent = '重新选择';
+}
+
+function openOcrDialog() {
+  ocrJobId += 1;
+  ocrBusy = false;
+  ocrProgressHandler = null;
+  clearOcrPreview();
+  els.ocrProgressWrap.hidden = true;
+  els.ocrProgressBar.style.width = '0%';
+  els.ocrStatus.textContent = '准备识别…';
+  els.ocrNote.textContent = '首次识别需要联网下载中文识别模型，可能需要几秒钟。';
+  els.ocrPick.disabled = false;
+  els.ocrPick.textContent = '选择图片';
+  els.ocrDialog.showModal();
+  loadTesseractScript().catch(() => {
+    // 真正开始识别时再向用户显示错误
+  });
+}
+
+function onOcrDialogClosed() {
+  ocrJobId += 1;
+  ocrProgressHandler = null;
+  clearOcrPreview();
+  if (ocrBusy) {
+    ocrBusy = false;
+    terminateOcrWorker();
+  }
+}
+
+function friendlyOcrError(error) {
+  const message = String(error?.message || error || '未知错误');
+  if (/fetch|network|failed|load|加载|超时|timeout/i.test(message)) {
+    return '需要联网下载识别模型，请检查网络后重试';
+  }
+  if (/permission|denied/i.test(message)) return '无法读取这张图片';
+  return message.slice(0, 60);
+}
+
+async function runOcr(file) {
+  if (!els.ocrDialog.open) openOcrDialog();
+  if (!file) return;
+  if (!file.type.startsWith('image/')) {
+    showOcrMessage('请选择图片文件');
+    return;
+  }
+  if (file.size > 20 * 1024 * 1024) {
+    showOcrMessage('图片太大（超过 20MB），请换一张');
+    return;
+  }
+
+  const jobId = ++ocrJobId;
+  ocrBusy = true;
+  ocrProgressHandler = updateOcrProgress;
+  els.ocrPick.disabled = true;
+  els.ocrPick.textContent = '识别中…';
+  els.ocrProgressWrap.hidden = false;
+  els.ocrProgressBar.style.width = '0%';
+  els.ocrStatus.textContent = '准备识别…';
+  els.ocrNote.textContent = '正在处理图片，请稍候…';
+  clearOcrPreview();
+  ocrPreviewUrl = URL.createObjectURL(file);
+  els.ocrPreview.src = ocrPreviewUrl;
+  els.ocrPreviewWrap.hidden = false;
+
+  try {
+    const canvas = await prepareImageForOcr(file);
+    if (jobId !== ocrJobId) return;
+    const worker = await getOcrWorker();
+    if (jobId !== ocrJobId) return;
+    const result = await worker.recognize(canvas);
+    if (jobId !== ocrJobId) return;
+    const rawText = result?.data?.text || '';
+    window.__lastOcrText = rawText;
+    const parsed = parseBillText(rawText, new Date());
+    if (!parsed.ok) {
+      showOcrMessage('没有识别到金额，请换一张更清晰的账单截图');
+      return;
+    }
+    ocrBusy = false;
+    closeDialog(els.ocrDialog);
+    applyBillToForm(parsed);
+  } catch (error) {
+    console.error('识图识别失败：', error);
+    if (jobId !== ocrJobId) return;
+    showOcrMessage(`识别失败：${friendlyOcrError(error)}`);
+  } finally {
+    if (jobId === ocrJobId) {
+      ocrBusy = false;
+      els.ocrPick.disabled = false;
+      els.ocrPick.textContent = '重新选择';
+    }
+  }
+}
+
+function applyBillToForm(parsed) {
+  setType(parsed.type);
+  ui.category = getCategory(parsed.type, parsed.category) ? parsed.category : 'other';
+  renderChips();
+  els.amountInput.value = formatAmountInput(parsed.amountCents);
+  els.dateInput.value = parsed.date;
+  els.noteInput.value = parsed.note || '';
+  setPage('record');
+  showToast(`已识别 ${formatMoney(parsed.amountCents)}，请确认后点“记一笔”`);
+}
+
+function openTextDialog() {
+  els.textInput.value = '';
+  els.textHint.textContent = '';
+  els.textDialog.showModal();
+  setTimeout(() => els.textInput.focus(), 50);
+}
+
+function handleParseText() {
+  const raw = els.textInput.value.trim();
+  if (!raw) {
+    els.textHint.textContent = '请先粘贴一段账单或支付通知文字。';
+    return;
+  }
+  const parsed = parseBillText(raw, new Date());
+  if (!parsed.ok) {
+    els.textHint.textContent = '没有识别到金额，请检查文字中是否有类似“¥25.50”的金额。';
+    return;
+  }
+  closeDialog(els.textDialog);
+  applyBillToForm(parsed);
+}
+
+function bindEvents() {
+  for (const button of els.segBtns) {
+    button.addEventListener('click', () => setType(button.dataset.type));
+  }
+  for (const button of els.navBtns) {
+    button.addEventListener('click', () => setPage(button.dataset.target));
+  }
+
+  els.saveBtn.addEventListener('click', handleSaveTransaction);
+  els.budgetSaveBtn.addEventListener('click', handleSaveBudget);
+  els.assetSaveBtn.addEventListener('click', handleSaveAssets);
+
+  els.amountInput.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') handleSaveTransaction();
+  });
+  els.noteInput.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') handleSaveTransaction();
+  });
+  els.budgetInput.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') handleSaveBudget();
+  });
+  els.assetInput.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') handleSaveAssets();
+  });
+
+  els.transactionList.addEventListener('click', (event) => {
+    const button = event.target.closest('button[data-delete-id]');
+    if (!button) return;
+    handleDeleteTransaction(button.dataset.deleteId);
+  });
+
+  els.confirmCancel.addEventListener('click', () => {
+    confirmAction = null;
+    closeDialog(els.confirmDialog);
+  });
+  els.confirmOk.addEventListener('click', () => {
+    const action = confirmAction;
+    confirmAction = null;
+    closeDialog(els.confirmDialog);
+    action?.();
+  });
+  els.confirmDialog.addEventListener('close', () => {
+    confirmAction = null;
+  });
+  els.confirmDialog.addEventListener('click', (event) => {
+    if (event.target === els.confirmDialog) {
+      confirmAction = null;
+      closeDialog(els.confirmDialog);
+    }
+  });
+
+  els.dataBtn.addEventListener('click', () => els.dataDialog.showModal());
+  els.dataClose.addEventListener('click', () => closeDialog(els.dataDialog));
+  els.dataDialog.addEventListener('click', (event) => {
+    if (event.target === els.dataDialog) closeDialog(els.dataDialog);
+  });
+  els.exportJsonBtn.addEventListener('click', exportJsonBackup);
+  els.exportCsvBtn.addEventListener('click', exportCsvFile);
+  els.importBtn.addEventListener('click', () => els.importInput.click());
+  els.clearBtn.addEventListener('click', handleClearAll);
+  els.importInput.addEventListener('change', async () => {
+    const file = els.importInput.files?.[0];
+    els.importInput.value = '';
+    await handleImportFile(file);
+  });
+
+  els.ocrBtn.addEventListener('click', openOcrDialog);
+  els.ocrPick.addEventListener('click', () => {
+    if (!els.ocrPick.disabled) els.imageInput.click();
+  });
+  els.ocrCancel.addEventListener('click', () => closeDialog(els.ocrDialog));
+  els.ocrDialog.addEventListener('close', onOcrDialogClosed);
+  els.ocrDialog.addEventListener('click', (event) => {
+    if (event.target === els.ocrDialog) closeDialog(els.ocrDialog);
+  });
+  els.imageInput.addEventListener('change', async () => {
+    const file = els.imageInput.files?.[0];
+    els.imageInput.value = '';
+    if (!file) return;
+    await runOcr(file);
+  });
+
+  els.textBtn.addEventListener('click', openTextDialog);
+  els.textCancel.addEventListener('click', () => closeDialog(els.textDialog));
+  els.textParse.addEventListener('click', handleParseText);
+  els.textDialog.addEventListener('click', (event) => {
+    if (event.target === els.textDialog) closeDialog(els.textDialog);
+  });
+  els.textInput.addEventListener('input', () => {
+    if (els.textHint.textContent) els.textHint.textContent = '';
+  });
+}
+
+function registerServiceWorker() {
+  if (!('serviceWorker' in navigator)) return;
+  if (params.get('nosw') === '1') return;
+  const secure = location.protocol === 'https:'
+    || location.hostname === 'localhost'
+    || location.hostname === '127.0.0.1';
+  if (!secure) return;
+  const register = () => {
+    navigator.serviceWorker.register('./sw.js').catch((error) => {
+      console.warn('Service Worker 注册失败：', error);
+    });
+  };
+  if (document.readyState === 'complete') register();
+  else window.addEventListener('load', register);
+}
+
+function init() {
+  els.dateInput.value = toDateKey();
+  setType('expense');
+  renderAll();
+  bindEvents();
+  registerServiceWorker();
+}
+
+init();

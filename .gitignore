@@ -1,0 +1,5 @@
+node_modules/
+pocket-ledger-web.zip
+.DS_Store
+Thumbs.db
+.env

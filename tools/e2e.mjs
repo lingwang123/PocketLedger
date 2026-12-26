@@ -1,0 +1,230 @@
+// 端到端自检：在手机视口下真实点击按钮，验证记账、预算、资产联动、持久化和删除。
+// 前置：本机已启动预览服务器（8765）和带调试端口的 Edge（9333）。
+import assert from 'node:assert/strict';
+
+const base = process.env.LEDGER_URL || 'http://127.0.0.1:8765/';
+const port = process.env.CDP_PORT || 9333;
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+const target = await (await fetch(`http://127.0.0.1:${port}/json/new?about:blank`, { method: 'PUT' })).json();
+if (!target.webSocketDebuggerUrl) throw new Error(`无法创建页面 target: ${JSON.stringify(target)}`);
+const ws = new WebSocket(target.webSocketDebuggerUrl);
+await new Promise((resolve, reject) => {
+  ws.onopen = resolve;
+  ws.onerror = (event) => reject(new Error(`CDP websocket error: ${event.message || event.type}`));
+});
+
+let nextId = 0;
+const pending = new Map();
+let loadWaiters = [];
+const pageErrors = [];
+
+ws.onmessage = (event) => {
+  const message = JSON.parse(event.data);
+  if (message.id && pending.has(message.id)) {
+    const { resolve, reject } = pending.get(message.id);
+    pending.delete(message.id);
+    if (message.error) reject(new Error(`${message.error.code}: ${message.error.message}`));
+    else resolve(message.result);
+    return;
+  }
+  if (message.method === 'Page.loadEventFired') {
+    const waiters = loadWaiters;
+    loadWaiters = [];
+    for (const resolve of waiters) resolve();
+  }
+  if (message.method === 'Runtime.exceptionThrown') {
+    pageErrors.push(message.params.exceptionDetails?.text || 'unknown page exception');
+  }
+};
+
+function send(method, params = {}) {
+  return new Promise((resolve, reject) => {
+    const id = ++nextId;
+    pending.set(id, { resolve, reject });
+    ws.send(JSON.stringify({ id, method, params }));
+  });
+}
+
+function waitForLoad(timeout = 15000) {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('等待页面加载超时')), timeout);
+    loadWaiters.push(() => {
+      clearTimeout(timer);
+      resolve();
+    });
+  });
+}
+
+async function evaluate(expression) {
+  const result = await send('Runtime.evaluate', {
+    expression,
+    returnByValue: true,
+    awaitPromise: true,
+  });
+  if (result.exceptionDetails) throw new Error(result.exceptionDetails.text || '页面脚本执行失败');
+  return result.result?.value;
+}
+
+async function text(selector) {
+  return evaluate(`document.querySelector(${JSON.stringify(selector)})?.textContent.trim()`);
+}
+
+async function click(selector) {
+  const clicked = await evaluate(`(() => {
+    const el = document.querySelector(${JSON.stringify(selector)});
+    if (!el) return false;
+    el.click();
+    return true;
+  })()`);
+  assert.equal(clicked, true, `找不到可点击元素: ${selector}`);
+  await sleep(160);
+}
+
+async function setValue(selector, value) {
+  const ok = await evaluate(`(() => {
+    const el = document.querySelector(${JSON.stringify(selector)});
+    if (!el) return false;
+    el.value = ${JSON.stringify(value)};
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+    return true;
+  })()`);
+  assert.equal(ok, true, `找不到输入框: ${selector}`);
+}
+
+async function readLedger() {
+  const raw = await evaluate(`localStorage.getItem('pocket-ledger:v1')`);
+  return raw ? JSON.parse(raw) : null;
+}
+
+async function reloadApp() {
+  const loaded = waitForLoad();
+  await send('Page.reload', { ignoreCache: true });
+  await loaded;
+  await sleep(500);
+}
+
+await send('Page.enable');
+await send('Runtime.enable');
+await send('Network.enable');
+await send('Network.setCacheDisabled', { cacheDisabled: true });
+await send('Emulation.setDeviceMetricsOverride', {
+  width: 390,
+  height: 844,
+  deviceScaleFactor: 2,
+  mobile: true,
+  screenWidth: 390,
+  screenHeight: 844,
+});
+await send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+await send('Emulation.setEmulatedMedia', {
+  features: [{ name: 'prefers-color-scheme', value: 'light' }],
+});
+
+let loaded = waitForLoad();
+await send('Page.navigate', { url: base });
+await loaded;
+await sleep(500);
+
+// 从干净账本开始
+await evaluate(`localStorage.clear()`);
+await reloadApp();
+
+assert.equal(await text('#monthBalance'), '¥0.00', '初始余额应为 0');
+assert.equal(await text('#assetTotal'), '¥0.00', '初始资产应为 0');
+assert.equal(await text('#transactionList'), '🧾还没有记录，在上方记下第一笔吧');
+console.log('✓ 初始空账本');
+
+// 1) 设置总资产 1000.00
+await click('.nav-btn[data-target="assets"]');
+await setValue('#assetInput', '1000');
+await click('#assetSaveBtn');
+assert.equal(await text('#assetTotal'), '¥1,000.00');
+assert.equal((await readLedger()).assets.totalCents, 100000);
+console.log('✓ 设置总资产');
+
+// 2) 记一笔支出 25.50，资产应变为 974.50
+await click('.nav-btn[data-target="record"]');
+await setValue('#amountInput', '25.5');
+await setValue('#noteInput', '午饭');
+await click('#saveBtn');
+assert.equal(await text('#monthExpense'), '¥25.50');
+assert.equal(await text('#monthBalance'), '-¥25.50');
+assert.equal(await text('#monthIncome'), '¥0.00');
+await click('.nav-btn[data-target="assets"]');
+assert.equal(await text('#assetTotal'), '¥974.50');
+let ledger = await readLedger();
+assert.equal(ledger.transactions.length, 1);
+assert.equal(ledger.transactions[0].type, 'expense');
+assert.equal(ledger.transactions[0].category, 'food');
+assert.equal(ledger.transactions[0].amountCents, 2550);
+console.log('✓ 支出入账并自动扣减资产');
+
+// 3) 记一笔收入 100.00，资产应变为 1074.50
+await click('.nav-btn[data-target="record"]');
+await click('.seg-btn[data-type="income"]');
+await setValue('#amountInput', '100');
+await setValue('#noteInput', '红包');
+await click('#saveBtn');
+assert.equal(await text('#monthIncome'), '¥100.00');
+assert.equal(await text('#monthBalance'), '¥74.50');
+assert.equal(await text('#monthExpense'), '¥25.50');
+await click('.nav-btn[data-target="assets"]');
+assert.equal(await text('#assetTotal'), '¥1,074.50');
+ledger = await readLedger();
+assert.equal(ledger.transactions.length, 2);
+assert.equal(ledger.assets.totalCents, 107450);
+console.log('✓ 收入入账并自动增加资产');
+
+// 4) 设置本月预算 3000.00，只扣支出 => 还可使用 2974.50
+await click('.nav-btn[data-target="budget"]');
+await setValue('#budgetInput', '3000');
+await click('#budgetSaveBtn');
+assert.equal(await text('#budgetRemaining'), '¥2,974.50');
+assert.equal(await text('#budgetSpent'), '¥25.50');
+assert.equal(await text('#budgetTotal'), '¥3,000.00');
+ledger = await readLedger();
+assert.equal(Object.values(ledger.budgets)[0], 300000);
+console.log('✓ 预算设置与剩余额度计算');
+
+// 5) 刷新页面，数据应从 localStorage 恢复
+await reloadApp();
+assert.equal(await text('#monthExpense'), '¥25.50');
+assert.equal(await text('#monthIncome'), '¥100.00');
+assert.equal(await text('#monthBalance'), '¥74.50');
+await click('.nav-btn[data-target="assets"]');
+assert.equal(await text('#assetTotal'), '¥1,074.50');
+await click('.nav-btn[data-target="budget"]');
+assert.equal(await text('#budgetRemaining'), '¥2,974.50');
+console.log('✓ 刷新后数据持久化');
+
+// 6) 删除“午饭”这笔支出，资产应恢复为 1100.00，预算恢复为 3000.00
+await click('.nav-btn[data-target="record"]');
+const opened = await evaluate(`(() => {
+  const rows = [...document.querySelectorAll('.tx-item')];
+  const row = rows.find((item) => item.querySelector('.tx-note')?.textContent === '午饭');
+  if (!row) return false;
+  row.querySelector('.tx-delete').click();
+  return true;
+})()`);
+assert.equal(opened, true, '找不到“午饭”删除按钮');
+await sleep(200);
+assert.equal(await evaluate(`document.querySelector('#confirmDialog').open`), true, '应弹出确认框');
+await click('#confirmOk');
+assert.equal(await evaluate(`document.querySelectorAll('.tx-item').length`), 1);
+await click('.nav-btn[data-target="assets"]');
+assert.equal(await text('#assetTotal'), '¥1,100.00');
+await click('.nav-btn[data-target="budget"]');
+assert.equal(await text('#budgetRemaining'), '¥3,000.00');
+ledger = await readLedger();
+assert.equal(ledger.transactions.length, 1);
+assert.equal(ledger.transactions[0].type, 'income');
+assert.equal(ledger.assets.totalCents, 110000);
+console.log('✓ 删除记录并恢复资产/预算');
+
+assert.deepEqual(pageErrors, [], `页面出现脚本错误: ${pageErrors.join('; ')}`);
+console.log('\nE2E 全部通过');
+
+ws.close();
+await fetch(`http://127.0.0.1:${port}/json/close/${target.id}`).catch(() => {});
