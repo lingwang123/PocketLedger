@@ -45,7 +45,7 @@ function send(method, params = {}) {
   });
 }
 
-function waitForLoad(timeout = 15000) {
+function waitForLoad(timeout = 60000) {
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error('等待页面加载超时')), timeout);
     loadWaiters.push(() => {
