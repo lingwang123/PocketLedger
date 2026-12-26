@@ -87,6 +87,8 @@ const els = {
   confirmOk: $('#confirmOk'),
   dataDialog: $('#dataDialog'),
   dataClose: $('#dataClose'),
+  backupStatus: $('#backupStatus'),
+  snapshotList: $('#snapshotList'),
   exportJsonBtn: $('#exportJsonBtn'),
   exportCsvBtn: $('#exportCsvBtn'),
   importBtn: $('#importBtn'),
@@ -128,6 +130,16 @@ const GOLD_PRICE_TIMEOUT_MS = 10_000;
 let goldPriceQuote = readCachedGoldPrice();
 let goldPriceLoading = false;
 let goldPriceError = '';
+
+const LAST_EXPORT_KEY = 'pocket-ledger:last-export:v1';
+const BACKUP_REMIND_MS = 30 * 24 * 60 * 60 * 1000;
+const SNAPSHOT_LIMIT = 5;
+const BACKUP_DB_NAME = 'pocket-ledger-backups';
+const BACKUP_DB_VERSION = 1;
+const BACKUP_STORE_NAME = 'snapshots';
+let backupDbPromise = null;
+let snapshotQueue = Promise.resolve();
+let snapshotCache = new Map();
 
 /** 演示数据：只用于预览界面（?demo=1），不会写入本机账本。 */
 function makeDemoState() {
@@ -195,6 +207,258 @@ function saveState(nextState) {
     console.error('保存本地账本失败：', error);
     return false;
   }
+}
+
+// ===== 本地自动快照与备份提醒 =====
+function hasLedgerData(sourceState) {
+  return Boolean(sourceState)
+    && ((sourceState.transactions?.length || 0) > 0
+      || Object.keys(sourceState.budgets || {}).length > 0
+      || (sourceState.assets?.totalCents || 0) !== 0
+      || (sourceState.gold?.milligrams || 0) > 0);
+}
+
+function readLastExportAt() {
+  try {
+    const raw = localStorage.getItem(LAST_EXPORT_KEY);
+    const time = Date.parse(raw || '');
+    return Number.isFinite(time) ? time : null;
+  } catch (error) {
+    return null;
+  }
+}
+
+function markBackupExported() {
+  try {
+    localStorage.setItem(LAST_EXPORT_KEY, new Date().toISOString());
+  } catch (error) {
+    // 记录导出时间失败不影响备份文件本身。
+  }
+  renderBackupReminder();
+}
+
+function shouldRemindBackup() {
+  if (demoMode || !hasLedgerData(state)) return false;
+  const lastExportAt = readLastExportAt();
+  if (lastExportAt) return Date.now() - lastExportAt > BACKUP_REMIND_MS;
+  const created = Date.parse(state.createdAt);
+  return Number.isFinite(created) && Date.now() - created > BACKUP_REMIND_MS;
+}
+
+function formatBackupDateTime(value) {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '--';
+  const day = formatShortDate(toDateKey(date));
+  const time = date.toLocaleTimeString('zh-CN', {
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  });
+  return `${day} ${time}`;
+}
+
+function renderBackupReminder() {
+  const due = shouldRemindBackup();
+  els.dataBtn.classList.toggle('has-backup-reminder', due);
+  els.dataBtn.setAttribute('aria-label', due ? '数据备份与导出，有备份提醒' : '数据备份与导出');
+}
+
+function renderBackupStatus() {
+  const lastExportAt = readLastExportAt();
+  const reminder = shouldRemindBackup();
+  let text;
+
+  if (demoMode) {
+    text = '演示模式：数据不会保存，也不会生成自动快照。';
+  } else if (!hasLedgerData(state)) {
+    text = '还没有账本数据。';
+  } else if (lastExportAt) {
+    text = `上次导出备份：${formatBackupDateTime(lastExportAt)}`;
+    if (reminder) text += '（已超过 30 天，建议再导出一份）';
+  } else if (reminder) {
+    text = '还没有导出过备份（账本已超过 30 天，建议导出一份）';
+  } else {
+    text = '还没有导出过备份';
+  }
+
+  els.backupStatus.textContent = text;
+  els.backupStatus.classList.toggle('is-due', reminder && !demoMode);
+}
+
+function openBackupDb() {
+  if (!('indexedDB' in window)) return Promise.reject(new Error('当前浏览器不支持 IndexedDB'));
+  if (backupDbPromise) return backupDbPromise;
+  backupDbPromise = new Promise((resolve, reject) => {
+    let request;
+    try {
+      request = indexedDB.open(BACKUP_DB_NAME, BACKUP_DB_VERSION);
+    } catch (error) {
+      backupDbPromise = null;
+      reject(error);
+      return;
+    }
+    request.onupgradeneeded = () => {
+      const db = request.result;
+      if (!db.objectStoreNames.contains(BACKUP_STORE_NAME)) {
+        db.createObjectStore(BACKUP_STORE_NAME, { keyPath: 'id', autoIncrement: true });
+      }
+    };
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => {
+      backupDbPromise = null;
+      reject(request.error || new Error('自动备份数据库打开失败'));
+    };
+    request.onblocked = () => {
+      backupDbPromise = null;
+      reject(new Error('自动备份数据库被占用'));
+    };
+  });
+  return backupDbPromise;
+}
+
+async function addSnapshotRecord(record) {
+  const db = await openBackupDb();
+  await new Promise((resolve, reject) => {
+    const transaction = db.transaction(BACKUP_STORE_NAME, 'readwrite');
+    const store = transaction.objectStore(BACKUP_STORE_NAME);
+    store.add(record);
+    const keysRequest = store.getAllKeys();
+    keysRequest.onsuccess = () => {
+      const keys = keysRequest.result.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+      while (keys.length > SNAPSHOT_LIMIT) {
+        store.delete(keys.shift());
+      }
+    };
+    transaction.oncomplete = () => resolve();
+    transaction.onerror = () => reject(transaction.error || new Error('快照保存失败'));
+    transaction.onabort = () => reject(transaction.error || new Error('快照保存被中止'));
+  });
+}
+
+function captureSnapshot(reason = '操作前', sourceState = state) {
+  if (demoMode || !hasLedgerData(sourceState)) return;
+  let serialized;
+  try {
+    serialized = JSON.stringify(sourceState);
+  } catch (error) {
+    return;
+  }
+  const record = {
+    createdAt: new Date().toISOString(),
+    reason,
+    state: serialized,
+    summary: {
+      transactionCount: Array.isArray(sourceState.transactions) ? sourceState.transactions.length : 0,
+      assetCents: sourceState.assets?.totalCents || 0,
+      goldMilligrams: sourceState.gold?.milligrams || 0,
+    },
+  };
+  snapshotQueue = snapshotQueue
+    .then(() => addSnapshotRecord(record))
+    .catch((error) => {
+      console.warn('保存自动快照失败：', error);
+    });
+}
+
+async function listSnapshots() {
+  try {
+    await snapshotQueue;
+    const db = await openBackupDb();
+    const records = await new Promise((resolve, reject) => {
+      const transaction = db.transaction(BACKUP_STORE_NAME, 'readonly');
+      const request = transaction.objectStore(BACKUP_STORE_NAME).getAll();
+      request.onsuccess = () => resolve(request.result || []);
+      request.onerror = () => reject(request.error || new Error('快照读取失败'));
+      transaction.onerror = () => reject(transaction.error || new Error('快照读取失败'));
+    });
+    return records
+      .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))
+      .slice(0, SNAPSHOT_LIMIT);
+  } catch (error) {
+    console.warn('读取自动快照失败：', error);
+    return null;
+  }
+}
+
+function snapshotEmptyMessage(text) {
+  const empty = document.createElement('div');
+  empty.className = 'snapshot-empty';
+  empty.textContent = text;
+  return empty;
+}
+
+async function renderSnapshots() {
+  els.snapshotList.replaceChildren(snapshotEmptyMessage('正在读取…'));
+  if (demoMode) {
+    els.snapshotList.replaceChildren(snapshotEmptyMessage('演示模式不会生成自动快照。'));
+    return;
+  }
+  const snapshots = await listSnapshots();
+  if (snapshots === null) {
+    els.snapshotList.replaceChildren(snapshotEmptyMessage('当前浏览器无法读取自动快照。'));
+    return;
+  }
+  if (snapshots.length === 0) {
+    els.snapshotList.replaceChildren(snapshotEmptyMessage('还没有自动快照。以后每次改动前会自动保留一个版本。'));
+    return;
+  }
+
+  snapshotCache = new Map();
+  const fragment = document.createDocumentFragment();
+  for (const snapshot of snapshots) {
+    snapshotCache.set(String(snapshot.id), snapshot);
+    const item = document.createElement('div');
+    item.className = 'snapshot-item';
+    const info = document.createElement('div');
+    info.className = 'snapshot-info';
+    const time = document.createElement('div');
+    time.className = 'snapshot-time';
+    time.textContent = formatBackupDateTime(snapshot.createdAt);
+    const summary = snapshot.summary || {};
+    const meta = document.createElement('div');
+    meta.className = 'snapshot-meta';
+    meta.textContent = [
+      snapshot.reason,
+      `${summary.transactionCount ?? 0} 笔`,
+      `资产 ${formatMoney(summary.assetCents ?? 0)}`,
+      `黄金 ${formatGoldGrams(summary.goldMilligrams ?? 0, { unit: true })}`,
+    ].filter(Boolean).join(' · ');
+    info.append(time, meta);
+    const restore = document.createElement('button');
+    restore.type = 'button';
+    restore.className = 'snapshot-restore';
+    restore.dataset.restoreId = String(snapshot.id);
+    restore.textContent = '恢复';
+    restore.setAttribute('aria-label', `恢复 ${time.textContent} 的版本`);
+    item.append(info, restore);
+    fragment.append(item);
+  }
+  els.snapshotList.replaceChildren(fragment);
+}
+
+function handleRestoreSnapshot(snapshot) {
+  let restored;
+  try {
+    const raw = JSON.parse(snapshot.state);
+    if (!raw || !Array.isArray(raw.transactions)) throw new Error('快照格式不正确');
+    restored = normalizeState(raw);
+  } catch (error) {
+    showToast('恢复失败：历史版本数据损坏');
+    return;
+  }
+  closeDialog(els.dataDialog);
+  askConfirm({
+    title: '恢复到这个版本？',
+    text: `将恢复到 ${formatBackupDateTime(snapshot.createdAt)} 的版本。当前数据会先自动快照，然后被覆盖。`,
+    okLabel: '恢复',
+    onConfirm: () => commit(restored, '已恢复到历史版本', '恢复前'),
+  });
+}
+
+function openDataDialog() {
+  els.dataDialog.showModal();
+  renderBackupStatus();
+  renderSnapshots();
 }
 
 function showToast(message) {
@@ -613,6 +877,7 @@ function renderAll() {
   renderBudget();
   renderAssets();
   renderGold();
+  renderBackupReminder();
 }
 
 function setPage(page) {
@@ -638,7 +903,8 @@ function setPage(page) {
 }
 
 /** 保存状态并刷新界面；返回是否写入成功。 */
-function commit(nextState, message) {
+function commit(nextState, message, snapshotReason = '操作前') {
+  captureSnapshot(snapshotReason, state);
   state = nextState;
   const saved = saveState(state);
   renderAll();
@@ -673,6 +939,7 @@ function handleSaveTransaction() {
     note: els.noteInput.value,
     special: isSpecial,
   });
+  captureSnapshot('操作前', state);
   state = next;
   const saved = saveState(state);
   els.amountInput.value = '';
@@ -786,6 +1053,7 @@ function downloadBlob(blob, filename) {
 function exportJsonBackup() {
   const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
   downloadBlob(blob, `小账本-备份-${toDateKey()}.json`);
+  markBackupExported();
   closeDialog(els.dataDialog);
   showToast('备份文件已导出');
 }
@@ -829,9 +1097,9 @@ async function handleImportFile(file) {
   closeDialog(els.dataDialog);
   askConfirm({
     title: '导入备份？',
-    text: `将用备份中的 ${next.transactions.length} 笔记录覆盖当前数据，导入后无法自动撤销。`,
+    text: `将用备份中的 ${next.transactions.length} 笔记录覆盖当前数据。导入前会自动保留一个本地快照，可在“数据与备份”里恢复。`,
     okLabel: '导入',
-    onConfirm: () => commit(next, `已导入 ${next.transactions.length} 笔记录`),
+    onConfirm: () => commit(next, `已导入 ${next.transactions.length} 笔记录`, '导入前'),
   });
 }
 
@@ -839,9 +1107,9 @@ function handleClearAll() {
   closeDialog(els.dataDialog);
   askConfirm({
     title: '清空账本？',
-    text: '所有记录、预算和资产数据都会被删除，且无法恢复。建议先导出备份。',
+    text: '所有记录、预算、资产和黄金数据都会被删除。清空前会自动保留一个本地快照，可在“数据与备份”里恢复。',
     okLabel: '清空',
-    onConfirm: () => commit(createInitialState(), '账本已清空'),
+    onConfirm: () => commit(createInitialState(), '账本已清空', '清空前'),
   });
 }
 
@@ -1194,8 +1462,14 @@ function bindEvents() {
     }
   });
 
-  els.dataBtn.addEventListener('click', () => els.dataDialog.showModal());
+  els.dataBtn.addEventListener('click', openDataDialog);
   els.dataClose.addEventListener('click', () => closeDialog(els.dataDialog));
+  els.snapshotList.addEventListener('click', (event) => {
+    const button = event.target.closest('button[data-restore-id]');
+    if (!button) return;
+    const snapshot = snapshotCache.get(button.dataset.restoreId);
+    if (snapshot) handleRestoreSnapshot(snapshot);
+  });
   els.dataDialog.addEventListener('click', (event) => {
     if (event.target === els.dataDialog) closeDialog(els.dataDialog);
   });

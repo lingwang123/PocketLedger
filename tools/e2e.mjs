@@ -152,6 +152,10 @@ await sleep(500);
 
 // 从干净账本开始
 await evaluate(`localStorage.clear()`);
+await evaluate(`new Promise((resolve) => {
+  const request = indexedDB.deleteDatabase('pocket-ledger-backups');
+  request.onsuccess = request.onerror = request.onblocked = () => resolve();
+})`);
 await reloadApp();
 
 assert.equal(await text('#monthBalance'), '¥0.00', '初始余额应为 0');
@@ -355,6 +359,52 @@ assert.equal(await evaluate(`document.querySelector('.history-month.is-open .his
 await click('.history-month:nth-child(2) .history-month-head');
 assert.equal(await evaluate(`document.querySelectorAll('.history-month.is-open').length`), 0);
 console.log('✓ 历史页面按月汇总、展开明细并切换月份');
+
+// 8) 本地自动快照与恢复
+await click('.nav-btn[data-target="record"]');
+await click('.seg-btn[data-type="expense"]');
+await setValue('#amountInput', '10');
+await setValue('#noteInput', '快照测试');
+await click('#saveBtn');
+await click('#dataBtn');
+let snapshotsReady = false;
+for (let i = 0; i < 25; i += 1) {
+  snapshotsReady = await evaluate(`document.querySelectorAll('#snapshotList .snapshot-item').length > 0`);
+  if (snapshotsReady) break;
+  await sleep(100);
+}
+assert.equal(snapshotsReady, true, '自动快照列表没有加载出来');
+assert.equal(await evaluate(`document.querySelector('#backupStatus').textContent.includes('还没有导出过备份')`), true);
+assert.equal(await evaluate(`document.querySelectorAll('#snapshotList .snapshot-item').length <= 5`), true);
+const latestSnapshotMeta = await evaluate(`document.querySelector('#snapshotList .snapshot-item .snapshot-meta')?.textContent || ''`);
+assert.equal(latestSnapshotMeta.includes('3 笔'), true);
+assert.equal(latestSnapshotMeta.includes('资产 ¥950.00'), true);
+assert.equal(latestSnapshotMeta.includes('黄金 12.5 克'), true);
+await click('#snapshotList .snapshot-restore');
+await sleep(200);
+assert.equal(await evaluate(`document.querySelector('#confirmDialog').open`), true, '应弹出恢复确认框');
+await click('#confirmOk');
+await sleep(300);
+assert.equal(await evaluate(`document.querySelectorAll('#transactionList .tx-item').length`), 3);
+assert.equal(await evaluate(`!document.querySelector('#transactionList').textContent.includes('快照测试')`), true);
+ledger = await readLedger();
+assert.equal(ledger.transactions.length, 3);
+assert.equal(ledger.assets.totalCents, 95000);
+console.log('✓ 自动快照生成并恢复上一版本');
+
+// 9) 超过 30 天未导出提醒，导出后提醒消失
+await evaluate(`localStorage.setItem('pocket-ledger:last-export:v1', new Date(Date.now() - 31 * 24 * 60 * 60 * 1000).toISOString())`);
+await reloadApp();
+assert.equal(await evaluate(`document.querySelector('#dataBtn').classList.contains('has-backup-reminder')`), true);
+await click('#dataBtn');
+assert.equal(await evaluate(`document.querySelector('#backupStatus').textContent.includes('超过 30 天')`), true);
+await click('#exportJsonBtn');
+await sleep(300);
+assert.equal(await evaluate(`document.querySelector('#dataBtn').classList.contains('has-backup-reminder')`), false);
+await click('#dataBtn');
+assert.equal(await evaluate(`document.querySelector('#backupStatus').textContent.includes('上次导出备份')`), true);
+await click('#dataClose');
+console.log('✓ 超过 30 天未导出提醒，导出后提醒消失');
 
 assert.deepEqual(pageErrors, [], `页面出现脚本错误: ${pageErrors.join('; ')}`);
 console.log('\nE2E 全部通过');
