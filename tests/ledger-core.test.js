@@ -9,7 +9,6 @@ import {
   formatGoldInput,
   formatMoney,
   goldHoldingsValueCents,
-  goldOunceCnyToGram,
   getBudgetStatus,
   getMonthSummary,
   getOverallTotals,
@@ -21,6 +20,7 @@ import {
   parseAmountToCents,
   parseBillText,
   parseGoldGramsToMilligrams,
+  parseSgeGoldQuote,
   parseSignedAmountToCents,
   removeTransaction,
   setBudget,
@@ -94,13 +94,19 @@ test('黄金存量：解析、格式化与保存', () => {
   assert.throws(() => setGoldHoldings(state, 1.5));
 });
 
-test('实时金价换算与黄金参考市值', () => {
-  const perGram = goldOunceCnyToGram(3110.34768);
-  assert.ok(Math.abs(perGram - 100) < 1e-9);
-  assert.equal(goldHoldingsValueCents(25000, 782.12), 1955300);
-  assert.equal(goldHoldingsValueCents(0, 782.12), 0);
-  assert.equal(goldOunceCnyToGram(0), null);
-  assert.equal(goldOunceCnyToGram('abc'), null);
+test('上海金 Au99.99 行情解析与黄金参考市值', () => {
+  const quote = parseSgeGoldQuote({
+    data: { f43: 785.5, f169: 3.25, f170: 0.42, f60: 782.25, f86: 1798223398 },
+  });
+  assert.equal(quote.pricePerGram, 785.5);
+  assert.equal(quote.changePerGram, 3.25);
+  assert.equal(quote.changePercent, 0.42);
+  assert.equal(quote.prevClose, 782.25);
+  assert.equal(quote.updatedAt, new Date(1798223398 * 1000).toISOString());
+  assert.equal(parseSgeGoldQuote({ data: null }), null);
+  assert.equal(parseSgeGoldQuote({ data: { f43: 0 } }), null);
+  assert.equal(goldHoldingsValueCents(25000, 785.5), 1963750);
+  assert.equal(goldHoldingsValueCents(0, 785.5), 0);
   assert.equal(goldHoldingsValueCents(25000, 0), 0);
 });
 

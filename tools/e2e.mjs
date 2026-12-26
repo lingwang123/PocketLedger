@@ -126,11 +126,18 @@ await send('Page.addScriptToEvaluateOnNewDocument', {
     const originalFetch = window.fetch.bind(window);
     window.fetch = (input, init) => {
       const url = typeof input === 'string' ? input : input?.url || '';
-      if (url.includes('api.gold-api.com/price/XAU/CNY')) {
+      if (url.includes('push2.eastmoney.com/api/qt/stock/get')) {
         return Promise.resolve(new Response(JSON.stringify({
-          currency: 'CNY',
-          price: 3110.34768,
-          updatedAt: '2026-12-26T05:00:00Z',
+          rc: 0,
+          data: {
+            f43: 100,
+            f57: 'AU9999',
+            f58: '黄金9999',
+            f60: 98,
+            f86: 1798223398,
+            f169: 2,
+            f170: 2.04,
+          },
         }), { status: 200, headers: { 'Content-Type': 'application/json' } }));
       }
       return originalFetch(input, init);
@@ -165,6 +172,7 @@ await click('.nav-btn[data-target="gold"]');
 await sleep(300);
 assert.equal(await text('#goldPrice'), '¥100.00');
 assert.equal(await text('#goldValue'), '¥0.00');
+assert.equal(await evaluate(`document.querySelector('#goldPriceMeta').textContent.includes('较昨收')`), true);
 assert.equal(await evaluate(`document.querySelector('#goldPriceMeta').textContent.includes('更新于')`), true);
 await setValue('#goldInput', '12.5');
 await click('#goldSaveBtn');

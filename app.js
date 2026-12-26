@@ -10,7 +10,6 @@ import {
   formatMoney,
   getBudgetStatus,
   goldHoldingsValueCents,
-  goldOunceCnyToGram,
   getCategory,
   getCategoryLabel,
   getMonthSummary,
@@ -22,6 +21,7 @@ import {
   parseAmountToCents,
   parseBillText,
   parseGoldGramsToMilligrams,
+  parseSgeGoldQuote,
   parseSignedAmountToCents,
   removeTransaction,
   setBudget,
@@ -118,8 +118,8 @@ const ui = {
 const params = new URLSearchParams(location.search);
 const demoMode = params.get('demo') === '1';
 
-const GOLD_PRICE_API_URL = 'https://api.gold-api.com/price/XAU/CNY';
-const GOLD_PRICE_CACHE_KEY = 'pocket-ledger:gold-price:v1';
+const GOLD_PRICE_API_URL = 'https://push2.eastmoney.com/api/qt/stock/get?secid=118.AU9999&fields=f43,f57,f58,f60,f86,f169,f170&fltt=2';
+const GOLD_PRICE_CACHE_KEY = 'pocket-ledger:gold-price:v2';
 const GOLD_PRICE_REFRESH_MS = 60_000;
 const GOLD_PRICE_TIMEOUT_MS = 10_000;
 let goldPriceQuote = readCachedGoldPrice();
@@ -365,12 +365,17 @@ function readCachedGoldPrice() {
     const raw = localStorage.getItem(GOLD_PRICE_CACHE_KEY);
     if (!raw) return null;
     const data = JSON.parse(raw);
-    const price = Number(data?.cnyPerGram);
+    const price = Number(data?.pricePerGram);
     const fetchedAt = Number(data?.fetchedAt);
     if (!Number.isFinite(price) || price <= 0 || !Number.isFinite(fetchedAt)) return null;
+    const changePerGram = data?.changePerGram == null ? null : Number(data.changePerGram);
+    const changePercent = data?.changePercent == null ? null : Number(data.changePercent);
+    const prevClose = data?.prevClose == null ? null : Number(data.prevClose);
     return {
-      cnyPerGram: price,
-      perOunceCny: Number(data?.perOunceCny) || null,
+      pricePerGram: price,
+      changePerGram: Number.isFinite(changePerGram) ? changePerGram : null,
+      changePercent: Number.isFinite(changePercent) ? changePercent : null,
+      prevClose: Number.isFinite(prevClose) ? prevClose : null,
       updatedAt: typeof data?.updatedAt === 'string' ? data.updatedAt : null,
       fetchedAt,
     };
@@ -403,9 +408,18 @@ function formatGoldPriceTime(iso) {
   return sameDay ? time : `${date.getMonth() + 1}月${date.getDate()}日 ${time}`;
 }
 
+function formatGoldChange(quote) {
+  if (!quote || !Number.isFinite(quote.changePerGram) || !Number.isFinite(quote.changePercent)) {
+    return '';
+  }
+  const changeMoney = formatMoney(Math.round(quote.changePerGram * 100), { showPlus: true });
+  const percent = `${quote.changePercent > 0 ? '+' : ''}${quote.changePercent.toFixed(2)}%`;
+  return `较昨收 ${changeMoney} (${percent})`;
+}
+
 function renderGoldPrice() {
   if (goldPriceQuote) {
-    const priceCents = Math.round(goldPriceQuote.cnyPerGram * 100);
+    const priceCents = Math.round(goldPriceQuote.pricePerGram * 100);
     els.goldPrice.textContent = formatMoney(priceCents);
     els.goldValue.textContent = formatMoney(
       goldHoldingsValueCents(state.gold.milligrams, priceCents / 100),
@@ -421,9 +435,12 @@ function renderGoldPrice() {
       ? `正在刷新金价…（上次 ${quoteTime}）`
       : '正在获取金价…';
   } else if (goldPriceQuote) {
-    els.goldPriceMeta.textContent = goldPriceError
-      ? `暂时无法更新，显示上次价格（${quoteTime}）`
-      : `更新于 ${quoteTime}`;
+    if (goldPriceError) {
+      els.goldPriceMeta.textContent = `暂时无法更新，显示上次价格（${quoteTime}）`;
+    } else {
+      const changeText = formatGoldChange(goldPriceQuote);
+      els.goldPriceMeta.textContent = `${changeText ? `${changeText} · ` : ''}更新于 ${quoteTime}`;
+    }
   } else {
     els.goldPriceMeta.textContent = goldPriceError
       ? '暂时无法获取金价，请联网后点刷新'
@@ -452,14 +469,12 @@ async function refreshGoldPrice({ force = false } = {}) {
       signal: controller.signal,
     });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    const data = await response.json();
-    const pricePerOunceCny = Number(data?.price);
-    const cnyPerGram = goldOunceCnyToGram(pricePerOunceCny);
-    if (!cnyPerGram) throw new Error('金价数据不正确');
+    const payload = await response.json();
+    const quote = parseSgeGoldQuote(payload);
+    if (!quote) throw new Error('金价数据不正确');
     goldPriceQuote = {
-      cnyPerGram,
-      perOunceCny: pricePerOunceCny,
-      updatedAt: typeof data.updatedAt === 'string' ? data.updatedAt : new Date().toISOString(),
+      ...quote,
+      updatedAt: quote.updatedAt || new Date().toISOString(),
       fetchedAt: Date.now(),
     };
     writeCachedGoldPrice(goldPriceQuote);
