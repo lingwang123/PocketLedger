@@ -187,9 +187,23 @@ test('月度汇总只算指定月份，预算只扣支出', () => {
   state = addTransaction(state, { type: 'income', amountCents: 2000, category: 'salary', date: '2026-12-05' });
 
   const dec = getMonthSummary(state, '2026-12');
-  assert.deepEqual(dec, { expenseCents: 50000, incomeCents: 802000, netCents: 752000, count: 3 });
+  assert.deepEqual(dec, {
+    expenseCents: 50000,
+    budgetExpenseCents: 50000,
+    specialExpenseCents: 0,
+    incomeCents: 802000,
+    netCents: 752000,
+    count: 3,
+  });
   const nov = getMonthSummary(state, '2026-11');
-  assert.deepEqual(nov, { expenseCents: 1000, incomeCents: 0, netCents: -1000, count: 1 });
+  assert.deepEqual(nov, {
+    expenseCents: 1000,
+    budgetExpenseCents: 1000,
+    specialExpenseCents: 0,
+    incomeCents: 0,
+    netCents: -1000,
+    count: 1,
+  });
 
   state = setBudget(state, '2026-12', 300000);
   const status = getBudgetStatus(state, '2026-12');
@@ -206,6 +220,49 @@ test('月度汇总只算指定月份，预算只扣支出', () => {
 
   const cleared = setBudget(state, '2026-12', 0);
   assert.equal(getBudgetStatus(cleared, '2026-12').hasBudget, false);
+});
+
+test('特别支出不计入预算，但仍计入总支出并扣减资产', () => {
+  let state = setTotalAssets(createInitialState(), 100000);
+  state = addTransaction(state, { type: 'expense', amountCents: 5000, category: 'food', date: '2026-12-01' });
+  state = addTransaction(state, { type: 'expense', amountCents: 10000, category: 'medical', date: '2026-12-02', special: true });
+  state = addTransaction(state, { type: 'income', amountCents: 800000, category: 'salary', date: '2026-12-03' });
+  assert.equal(state.assets.totalCents, 100000 - 5000 - 10000 + 800000);
+
+  const summary = getMonthSummary(state, '2026-12');
+  assert.deepEqual(summary, {
+    expenseCents: 15000,
+    budgetExpenseCents: 5000,
+    specialExpenseCents: 10000,
+    incomeCents: 800000,
+    netCents: 785000,
+    count: 3,
+  });
+
+  state = setBudget(state, '2026-12', 300000);
+  const status = getBudgetStatus(state, '2026-12');
+  assert.equal(status.spentCents, 5000);
+  assert.equal(status.specialExpenseCents, 10000);
+  assert.equal(status.remainingCents, 295000);
+  assert.equal(status.overBudget, false);
+  assert.equal(status.percentUsed, (5000 / 300000) * 100);
+});
+
+test('特别支出标记只对支出生效，导入时会保留', () => {
+  let state = createInitialState();
+  state = addTransaction(state, { type: 'income', amountCents: 10000, category: 'salary', date: '2026-12-01', special: true });
+  assert.equal(state.transactions[0].special, false);
+  state = addTransaction(state, { type: 'expense', amountCents: 2000, category: 'food', date: '2026-12-02', special: true });
+  assert.equal(state.transactions[1].special, true);
+
+  const normalized = normalizeState({
+    transactions: [
+      { type: 'expense', amountCents: 1000, category: 'food', date: '2026-12-01', special: true },
+      { type: 'expense', amountCents: 2000, category: 'food', date: '2026-12-01' },
+      { type: 'income', amountCents: 3000, category: 'salary', date: '2026-12-01', special: true },
+    ],
+  });
+  assert.deepEqual(normalized.transactions.map((tx) => tx.special), [true, false, false]);
 });
 
 test('总资产可以手动设置，也可以为负数', () => {

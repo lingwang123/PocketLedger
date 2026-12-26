@@ -217,16 +217,25 @@ export function monthBounds(monthKey) {
 
 export function getMonthSummary(state, monthKey) {
   let expenseCents = 0;
+  let budgetExpenseCents = 0;
+  let specialExpenseCents = 0;
   let incomeCents = 0;
   let count = 0;
   for (const tx of state.transactions) {
     if (tx.date.slice(0, 7) !== monthKey) continue;
     count += 1;
-    if (tx.type === 'income') incomeCents += tx.amountCents;
-    else expenseCents += tx.amountCents;
+    if (tx.type === 'income') {
+      incomeCents += tx.amountCents;
+    } else {
+      expenseCents += tx.amountCents;
+      if (tx.special) specialExpenseCents += tx.amountCents;
+      else budgetExpenseCents += tx.amountCents;
+    }
   }
   return {
     expenseCents,
+    budgetExpenseCents,
+    specialExpenseCents,
     incomeCents,
     netCents: incomeCents - expenseCents,
     count,
@@ -238,12 +247,14 @@ export function getBudgetStatus(state, monthKey) {
   const hasBudget = Number.isInteger(rawBudget) && rawBudget > 0;
   const summary = getMonthSummary(state, monthKey);
   const budgetCents = hasBudget ? rawBudget : 0;
-  const remainingCents = hasBudget ? budgetCents - summary.expenseCents : null;
-  const percentUsed = hasBudget && budgetCents > 0 ? (summary.expenseCents / budgetCents) * 100 : 0;
+  const spentCents = summary.budgetExpenseCents;
+  const remainingCents = hasBudget ? budgetCents - spentCents : null;
+  const percentUsed = hasBudget && budgetCents > 0 ? (spentCents / budgetCents) * 100 : 0;
   return {
     hasBudget,
     budgetCents,
-    expenseCents: summary.expenseCents,
+    spentCents,
+    specialExpenseCents: summary.specialExpenseCents,
     remainingCents,
     percentUsed,
     overBudget: hasBudget && remainingCents < 0,
@@ -289,6 +300,7 @@ export function addTransaction(state, input, now = new Date()) {
     category: input.category,
     date: input.date,
     note: String(input.note ?? '').trim().slice(0, MAX_NOTE_LENGTH),
+    special: input.type === 'expense' && input.special === true,
     createdAt: input.createdAt || now.toISOString(),
   });
   const iso = now.toISOString();
@@ -324,12 +336,14 @@ export function updateTransaction(state, id, patch, now = new Date()) {
   const index = state.transactions.findIndex((tx) => tx.id === id);
   if (index < 0) return state;
   const old = state.transactions[index];
+  const nextType = patch.type ?? old.type;
   const next = assertTransactionShape({
     ...old,
     ...patch,
     id: old.id,
     createdAt: old.createdAt,
     note: patch.note != null ? String(patch.note).trim().slice(0, MAX_NOTE_LENGTH) : old.note,
+    special: nextType === 'expense' && (patch.special ?? old.special) === true,
   });
   const iso = now.toISOString();
   const transactions = [...state.transactions];
@@ -384,6 +398,7 @@ function normalizeTransaction(raw) {
     category,
     date: raw.date,
     note,
+    special: raw.type === 'expense' && raw.special === true,
     createdAt: typeof raw.createdAt === 'string' ? raw.createdAt : new Date().toISOString(),
   };
 }

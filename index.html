@@ -60,7 +60,13 @@
           <input id="amountInput" class="amount-input" type="text" inputmode="decimal" autocomplete="off" placeholder="0.00" aria-label="金额">
         </label>
 
-        <div class="field-label">分类</div>
+        <div class="chips-head">
+          <div class="field-label">分类</div>
+          <button id="specialToggle" class="special-toggle" type="button" aria-pressed="false" title="特别支出不会占用本月预算">
+            <span class="special-star" aria-hidden="true">★</span>
+            <span>特别支出 · 不占预算</span>
+          </button>
+        </div>
         <div class="chips" id="categoryChips" role="radiogroup" aria-label="分类"></div>
 
         <div class="meta-row">
@@ -108,7 +114,7 @@
         <div class="budget-remaining" id="budgetRemaining">--</div>
         <div class="progress" aria-hidden="true"><div class="progress-bar" id="budgetProgress"></div></div>
         <div class="budget-row">
-          <span>已花费 <strong id="budgetSpent">¥0.00</strong></span>
+          <span>预算内已花 <strong id="budgetSpent">¥0.00</strong></span>
           <span>预算 <strong id="budgetTotal">未设置</strong></span>
         </div>
         <div class="budget-tip" id="budgetTip">设置本月预算后，这里会显示还能花多少。</div>

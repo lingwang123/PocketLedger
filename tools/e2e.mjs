@@ -175,20 +175,44 @@ assert.equal(ledger.transactions[0].category, 'food');
 assert.equal(ledger.transactions[0].amountCents, 2550);
 console.log('✓ 支出入账并自动扣减资产');
 
-// 3) 记一笔收入 100.00，资产应变为 1074.50
+// 2.5) 特别支出 100.00：仍扣资产，但不计入预算
+await click('#specialToggle');
+assert.equal(await evaluate(`document.querySelector('#specialToggle').getAttribute('aria-pressed')`), 'true');
+await click('.chip[data-category="medical"]');
+await setValue('#amountInput', '100');
+await setValue('#noteInput', '体检');
+await click('#saveBtn');
+assert.equal(await text('#monthExpense'), '¥125.50');
+assert.equal(await text('#monthBalance'), '-¥125.50');
+assert.equal(await text('#monthIncome'), '¥0.00');
+assert.equal(await evaluate(`document.querySelectorAll('.tx-tag').length`), 1);
+await click('.nav-btn[data-target="assets"]');
+assert.equal(await text('#assetTotal'), '¥874.50');
+{
+  const specialLedger = await readLedger();
+  assert.equal(specialLedger.transactions.length, 2);
+  assert.equal(specialLedger.transactions[0].special, false);
+  assert.equal(specialLedger.transactions[1].special, true);
+  assert.equal(specialLedger.transactions[1].amountCents, 10000);
+  assert.equal(specialLedger.assets.totalCents, 87450);
+}
+console.log('✓ 特别支出标记、列表标签和资产扣减');
+
+// 3) 记一笔收入 100.00，资产应变为 974.50
 await click('.nav-btn[data-target="record"]');
 await click('.seg-btn[data-type="income"]');
+assert.equal(await evaluate(`document.querySelector('#specialToggle').hidden`), true);
 await setValue('#amountInput', '100');
 await setValue('#noteInput', '红包');
 await click('#saveBtn');
 assert.equal(await text('#monthIncome'), '¥100.00');
-assert.equal(await text('#monthBalance'), '¥74.50');
-assert.equal(await text('#monthExpense'), '¥25.50');
+assert.equal(await text('#monthBalance'), '-¥25.50');
+assert.equal(await text('#monthExpense'), '¥125.50');
 await click('.nav-btn[data-target="assets"]');
-assert.equal(await text('#assetTotal'), '¥1,074.50');
+assert.equal(await text('#assetTotal'), '¥974.50');
 ledger = await readLedger();
-assert.equal(ledger.transactions.length, 2);
-assert.equal(ledger.assets.totalCents, 107450);
+assert.equal(ledger.transactions.length, 3);
+assert.equal(ledger.assets.totalCents, 97450);
 console.log('✓ 收入入账并自动增加资产');
 
 // 4) 设置本月预算 3000.00，只扣支出 => 还可使用 2974.50
@@ -198,22 +222,25 @@ await click('#budgetSaveBtn');
 assert.equal(await text('#budgetRemaining'), '¥2,974.50');
 assert.equal(await text('#budgetSpent'), '¥25.50');
 assert.equal(await text('#budgetTotal'), '¥3,000.00');
+assert.equal(await evaluate(`document.querySelector('#budgetTip').textContent.includes('特别支出 ¥100.00')`), true);
 ledger = await readLedger();
 assert.equal(Object.values(ledger.budgets)[0], 300000);
-console.log('✓ 预算设置与剩余额度计算');
+console.log('✓ 预算设置与剩余额度计算（排除特别支出）');
 
 // 5) 刷新页面，数据应从 localStorage 恢复
 await reloadApp();
-assert.equal(await text('#monthExpense'), '¥25.50');
+assert.equal(await text('#monthExpense'), '¥125.50');
 assert.equal(await text('#monthIncome'), '¥100.00');
-assert.equal(await text('#monthBalance'), '¥74.50');
+assert.equal(await text('#monthBalance'), '-¥25.50');
+assert.equal(await evaluate(`document.querySelectorAll('.tx-tag').length`), 1);
 await click('.nav-btn[data-target="assets"]');
-assert.equal(await text('#assetTotal'), '¥1,074.50');
+assert.equal(await text('#assetTotal'), '¥974.50');
 await click('.nav-btn[data-target="budget"]');
 assert.equal(await text('#budgetRemaining'), '¥2,974.50');
+assert.equal(await text('#budgetSpent'), '¥25.50');
 await click('.nav-btn[data-target="gold"]');
 assert.equal(await text('#goldTotal'), '12.5 克');
-console.log('✓ 刷新后数据持久化（含黄金存量）');
+console.log('✓ 刷新后数据持久化（含特别支出和黄金存量）');
 
 // 6) 删除“午饭”这笔支出，资产应恢复为 1100.00，预算恢复为 3000.00
 await click('.nav-btn[data-target="record"]');
@@ -228,16 +255,19 @@ assert.equal(opened, true, '找不到“午饭”删除按钮');
 await sleep(200);
 assert.equal(await evaluate(`document.querySelector('#confirmDialog').open`), true, '应弹出确认框');
 await click('#confirmOk');
-assert.equal(await evaluate(`document.querySelectorAll('.tx-item').length`), 1);
+assert.equal(await evaluate(`document.querySelectorAll('.tx-item').length`), 2);
 await click('.nav-btn[data-target="assets"]');
-assert.equal(await text('#assetTotal'), '¥1,100.00');
+assert.equal(await text('#assetTotal'), '¥1,000.00');
 await click('.nav-btn[data-target="budget"]');
 assert.equal(await text('#budgetRemaining'), '¥3,000.00');
+assert.equal(await text('#budgetSpent'), '¥0.00');
+assert.equal(await evaluate(`document.querySelector('#budgetTip').textContent.includes('特别支出 ¥100.00')`), true);
 ledger = await readLedger();
-assert.equal(ledger.transactions.length, 1);
-assert.equal(ledger.transactions[0].type, 'income');
-assert.equal(ledger.assets.totalCents, 110000);
-console.log('✓ 删除记录并恢复资产/预算');
+assert.equal(ledger.transactions.length, 2);
+assert.equal(ledger.transactions.some((tx) => tx.type === 'income'), true);
+assert.equal(ledger.transactions.some((tx) => tx.special === true), true);
+assert.equal(ledger.assets.totalCents, 100000);
+console.log('✓ 删除普通支出并恢复资产/预算，特别支出仍保留');
 
 assert.deepEqual(pageErrors, [], `页面出现脚本错误: ${pageErrors.join('; ')}`);
 console.log('\nE2E 全部通过');

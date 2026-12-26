@@ -44,6 +44,7 @@ const els = {
   categoryChips: $('#categoryChips'),
   dateInput: $('#dateInput'),
   noteInput: $('#noteInput'),
+  specialToggle: $('#specialToggle'),
   saveBtn: $('#saveBtn'),
   ocrBtn: $('#ocrBtn'),
   textBtn: $('#textBtn'),
@@ -104,6 +105,7 @@ const ui = {
   page: 'record',
   type: 'expense',
   category: 'food',
+  special: false,
   budgetMonth: currentMonthKey(),
 };
 
@@ -118,13 +120,14 @@ function makeDemoState() {
     const date = new Date(now.getFullYear(), now.getMonth(), Math.max(1, now.getDate() - offset));
     return toDateKey(date);
   };
-  const add = (type, yuan, category, note, offset) => {
+  const add = (type, yuan, category, note, offset, special = false) => {
     state = addTransaction(state, {
       type,
       amountCents: Math.round(yuan * 100),
       category,
       date: dayInMonth(offset),
       note,
+      special,
     });
   };
   add('income', 8000, 'salary', '工资', 3);
@@ -133,6 +136,7 @@ function makeDemoState() {
   add('expense', 199, 'shopping', '冬装', 1);
   add('expense', 45, 'entertainment', '电影', 2);
   add('expense', 120, 'home', '日用品', 4);
+  add('expense', 300, 'medical', '体检', 5, true);
   state = setBudget(state, currentMonthKey(), 300000);
   state = setTotalAssets(state, 1280050);
   state = setGoldHoldings(state, 25000);
@@ -193,8 +197,17 @@ function renderChips() {
   }
 }
 
+function renderSpecialToggle() {
+  const isExpense = ui.type === 'expense';
+  const active = isExpense && ui.special;
+  els.specialToggle.hidden = !isExpense;
+  els.specialToggle.classList.toggle('is-active', active);
+  els.specialToggle.setAttribute('aria-pressed', String(active));
+}
+
 function setType(type) {
   ui.type = type;
+  if (type !== 'expense') ui.special = false;
   if (!getCategory(type, ui.category)) ui.category = CATEGORIES[type][0].id;
   for (const button of els.segBtns) {
     const active = button.dataset.type === type;
@@ -202,6 +215,7 @@ function setType(type) {
     button.setAttribute('aria-selected', String(active));
   }
   renderChips();
+  renderSpecialToggle();
 }
 
 function formatShortDate(dateKey) {
@@ -248,13 +262,22 @@ function renderRecent() {
 
     const main = document.createElement('div');
     main.className = 'tx-main';
+    const title = document.createElement('div');
+    title.className = 'tx-title';
     const note = document.createElement('div');
     note.className = 'tx-note';
     note.textContent = transaction.note || category?.label || '未命名';
+    title.append(note);
+    if (transaction.type === 'expense' && transaction.special) {
+      const tag = document.createElement('span');
+      tag.className = 'tx-tag';
+      tag.textContent = '特别';
+      title.append(tag);
+    }
     const sub = document.createElement('div');
     sub.className = 'tx-sub';
     sub.textContent = `${formatShortDate(transaction.date)} · ${category?.label || '其他'}`;
-    main.append(note, sub);
+    main.append(title, sub);
 
     const amount = document.createElement('div');
     amount.className = `tx-amount ${transaction.type}`;
@@ -280,15 +303,18 @@ function renderBudget() {
   const status = getBudgetStatus(state, month);
   els.budgetMonthLabel.textContent = monthLabel(month);
   els.budgetRemainingLabel.textContent = '本月还可以使用';
-  els.budgetSpent.textContent = formatMoney(status.expenseCents);
+  els.budgetSpent.textContent = formatMoney(status.spentCents);
   els.budgetTotal.textContent = status.hasBudget ? formatMoney(status.budgetCents) : '未设置';
   els.budgetHero.classList.toggle('is-over', status.overBudget);
   els.budgetProgress.style.width = `${Math.min(100, Math.max(0, status.percentUsed))}%`;
+  const specialNote = status.specialExpenseCents > 0
+    ? `另有特别支出 ${formatMoney(status.specialExpenseCents)}（不计入预算）。`
+    : '';
 
   if (status.hasBudget) {
     els.budgetRemaining.textContent = formatMoney(status.remainingCents);
     if (status.overBudget) {
-      els.budgetTip.textContent = `本月已超支 ${formatMoney(-status.remainingCents)}，注意控制支出。`;
+      els.budgetTip.textContent = `本月已超支 ${formatMoney(-status.remainingCents)}，注意控制支出。${specialNote}`;
     } else {
       const { lastDay } = monthBounds(month);
       const now = new Date();
@@ -296,11 +322,11 @@ function renderBudget() {
         ? Math.max(1, lastDay - now.getDate() + 1)
         : lastDay;
       const daily = Math.floor(status.remainingCents / daysLeft);
-      els.budgetTip.textContent = `本月还剩 ${daysLeft} 天，平均每天可用 ${formatMoney(daily)}。`;
+      els.budgetTip.textContent = `本月还剩 ${daysLeft} 天，平均每天可用 ${formatMoney(daily)}。${specialNote}`;
     }
   } else {
     els.budgetRemaining.textContent = '--';
-    els.budgetTip.textContent = '设置本月预算后，这里会显示还能花多少。';
+    els.budgetTip.textContent = `设置本月预算后，这里会显示还能花多少。${specialNote}`;
   }
 
   if (document.activeElement !== els.budgetInput) {
@@ -380,24 +406,28 @@ function handleSaveTransaction() {
     return;
   }
 
+  const isSpecial = ui.type === 'expense' && ui.special;
   const next = addTransaction(state, {
     type: ui.type,
     amountCents,
     category: ui.category,
     date,
     note: els.noteInput.value,
+    special: isSpecial,
   });
   state = next;
   const saved = saveState(state);
   els.amountInput.value = '';
   els.noteInput.value = '';
+  ui.special = false;
+  renderSpecialToggle();
   renderAll();
 
   if (!saved) {
     showToast('保存失败：浏览器存储不可用，请先导出备份');
     return;
   }
-  const typeLabel = ui.type === 'income' ? '收入' : '支出';
+  const typeLabel = isSpecial ? '特别支出' : ui.type === 'income' ? '收入' : '支出';
   showToast(`${typeLabel}已记录 · 当前资产 ${formatMoney(state.assets.totalCents)}`);
 }
 
@@ -497,12 +527,13 @@ function exportJsonBackup() {
 }
 
 function exportCsvFile() {
-  const rows = [['日期', '类型', '分类', '金额(元)', '备注', '记录时间']];
+  const rows = [['日期', '类型', '特别支出', '分类', '金额(元)', '备注', '记录时间']];
   const transactions = sortTransactionsForDisplay(state.transactions).reverse();
   for (const tx of transactions) {
     rows.push([
       tx.date,
       tx.type === 'income' ? '收入' : '支出',
+      tx.type === 'expense' && tx.special ? '是' : '否',
       getCategoryLabel(tx.type, tx.category),
       (tx.amountCents / 100).toFixed(2),
       tx.note,
@@ -799,6 +830,8 @@ async function runOcr(file) {
 
 function applyBillToForm(parsed) {
   setType(parsed.type);
+  ui.special = false;
+  renderSpecialToggle();
   ui.category = getCategory(parsed.type, parsed.category) ? parsed.category : 'other';
   renderChips();
   els.amountInput.value = formatAmountInput(parsed.amountCents);
@@ -842,6 +875,11 @@ function bindEvents() {
   els.budgetSaveBtn.addEventListener('click', handleSaveBudget);
   els.assetSaveBtn.addEventListener('click', handleSaveAssets);
   els.goldSaveBtn.addEventListener('click', handleSaveGold);
+  els.specialToggle.addEventListener('click', () => {
+    if (ui.type !== 'expense') return;
+    ui.special = !ui.special;
+    renderSpecialToggle();
+  });
 
   els.amountInput.addEventListener('keydown', (event) => {
     if (event.key === 'Enter') handleSaveTransaction();
