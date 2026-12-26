@@ -161,12 +161,12 @@ try {
 }
 
 const cacheNames = await evaluate(`caches.keys()`);
-assert.equal(cacheNames.includes('pocket-ledger-v3'), true, '应用缓存未创建');
+assert.equal(cacheNames.includes('pocket-ledger-v4'), true, '应用缓存未创建');
 const cachedUrls = await evaluate(`(async () => {
-  const cache = await caches.open('pocket-ledger-v3');
+  const cache = await caches.open('pocket-ledger-v4');
   return (await cache.keys()).map((request) => request.url);
 })()`);
-for (const expected of ['index.html', 'styles.css', 'app.js', 'ledger-core.js', 'manifest.webmanifest', 'icons/icon-192.png']) {
+for (const expected of ['index.html', 'styles.css', 'app.js', 'ledger-core.js', 'manifest.webmanifest', 'icons/icon-192.png', 'assets/bg-dream-view-landscape.jpg', 'assets/bg-dream-view-portrait.jpg']) {
   assert.equal(cachedUrls.some((url) => url.endsWith(expected)), true, `未缓存 ${expected}`);
 }
 console.log(`✓ 应用外壳已缓存（${cachedUrls.length} 个资源）`);

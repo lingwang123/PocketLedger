@@ -8,6 +8,7 @@
 - 每记一笔收入/支出，资产账户自动增加/减少
 - 可把某笔支出标记为“特别支出”，它照常扣减资产、计入本月总支出，但**不占用月度预算**
 - 黄金账户单独记录黄金存量（克），可随时手动更新
+- 界面使用动态背景：Wallpaper Engine《Dream View.》同款原画，带轻微缩放/平移动画
 - 每月预算独立保存，实时显示“本月还可以使用多少”，填 0 可清除
 - 支持截图/照片 OCR 识别，也支持粘贴支付通知文字识别
 - 识别结果会先填入表单，确认后再记账
@@ -16,7 +17,7 @@
 
 ![主界面](preview/record-light.png)
 
-其他预览：[预算页](preview/budget-light.png) · [资产页](preview/assets-light.png) · [黄金账户](preview/gold-light.png) · [收支记录](preview/records-list.png) · [OCR 识别结果](preview/ocr-result-income.png)
+其他预览：[预算页](preview/budget-light.png) · [资产页](preview/assets-light.png) · [黄金账户](preview/gold-light.png) · [收支记录](preview/records-list.png) · [OCR 识别结果](preview/ocr-result-income.png) · [暗色主题](preview/record-dark.png)
 
 ## 在电脑/手机上使用
 
@@ -115,6 +116,14 @@ python serve.py --cert cert.pem --key key.pem --port 8443
 - 黄金账户**单独记录，不随收支自动增减，也不计入总资产**（总资产仍然只是现金/存款等你自己填写的金额）。
 - 后续如果需要把黄金按每克价格折算进总资产，可以再扩展。
 
+### 动态背景
+
+- 背景来自 Wallpaper Engine 创意工坊作品 **Dream View.**（作者 NorthWay）使用的原画 **Lake Bench Minimal**（来源 hdqwalls）。
+- 浏览器不能直接运行 Wallpaper Engine 的 `scene.pkg` 场景，所以这里用了同一张原画的高清版本，并加上很慢的放大/平移动画作为轻量动态背景；不是原壁纸的完整原生动画（鸟、萤火虫、时钟等不会动）。
+- 手机竖屏使用竖版裁切，横屏/桌面使用横版；系统开启“减少动态效果”时动画会停止。
+- 背景图会和 App 一起离线缓存；卡片使用半透明毛玻璃背景，让壁纸透出来。
+- 原画与壁纸版权归原作者所有，本项目仅作个人使用。
+
 ### 识图记账（可选）
 
 - 主界面点击“识图记账”，选择账单截图或照片，浏览器本地用 [Tesseract.js](https://github.com/naptha/tesseract.js) 识别中文文字。
@@ -147,7 +156,7 @@ python serve.py --cert cert.pem --key key.pem --port 8443
 - **29 个单元测试**：金额与黄金存量解析/格式化、日期、预算、资产联动、黄金账户独立保存、特别支出不计预算、删除/修改回滚、导入校验、账单文字识别。
 - **记账 E2E**：空账本 → 设置资产 → 设置黄金存量 → 记普通支出 → 记特别支出 → 记收入 → 设预算 → 刷新持久化 → 删除普通支出并回滚资产/预算，特别支出仍然保留。
 - **识图 E2E**：粘贴文字识别；微信支出截图、支付宝收入截图、深色模式截图 OCR 并记账。
-- **PWA E2E**：Service Worker 安装接管、manifest 解析、可安装性检查、应用外壳缓存、断网刷新后账本仍可用。
+- **PWA E2E**：Service Worker 安装接管、manifest 解析、可安装性检查、应用外壳（包括两张背景图）缓存、断网刷新后账本仍可用。
 
 测试脚本在 `tools/`，使用说明：
 
@@ -162,6 +171,7 @@ python serve.py --cert cert.pem --key key.pem --port 8443
 - 预算按月份保存，新月份不会自动沿用上月。
 - OCR 需要联网加载识别库/模型，识别精度受截图质量影响；一次只识别一笔。
 - 服务端只负责提供静态页面；真正的“离线 App”需要 HTTPS 部署。
+- 动态背景是轻量 CSS 缩放/平移效果，不是 Wallpaper Engine 原生场景动画；低端设备或省电模式下可能更耗电。
 - 真机 Safari 未做过实机测试，目前主要用 Chromium 手机视口验证；如有问题可以再调整。
 
 ## 文件结构
@@ -175,6 +185,7 @@ pocket-ledger/
 ├─ sw.js                   Service Worker（离线缓存）
 ├─ manifest.webmanifest    PWA 清单
 ├─ icons/                  App 图标
+├─ assets/                 动态背景图（横版/竖版）
 ├─ serve.py                本地局域网服务器
 ├─ start-phone.cmd         Windows 双击启动脚本
 ├─ tests/                  单元测试和 OCR 示例图片
@@ -184,7 +195,7 @@ pocket-ledger/
 
 ## 更新与维护提示
 
-- 修改 `app.js`、`styles.css` 等静态资源后，请把 `sw.js` 里的 `CACHE_NAME` 版本号加一（例如 `pocket-ledger-v3` → `pocket-ledger-v4`），否则已经安装过 PWA 的手机可能继续用旧缓存。
+- 修改 `app.js`、`styles.css` 等静态资源后，请把 `sw.js` 里的 `CACHE_NAME` 版本号加一（例如 `pocket-ledger-v4` → `pocket-ledger-v5`），否则已经安装过 PWA 的手机可能继续用旧缓存。
 - 更换 Wi-Fi 或路由器可能改变电脑局域网 IP；重新运行 `start-phone.cmd` 会打印新的手机访问地址。
 - 建议定期在手机 App 里点右上角 `⋯` → 导出备份，保存到手机文件或云盘。
 
